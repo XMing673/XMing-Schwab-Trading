@@ -1,0 +1,253 @@
+:root {
+    color-scheme: dark;
+    --bg: #131722;
+    --surface: #1e222d;
+    --border: #363a45;
+    --text: #d1d4dc;
+    --muted: #868c99;
+    --accent: #2962ff;
+    --warn: #f7a600;
+    --danger: #f23645;
+}
+
+:root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #f0f3fa;
+    --border: #d1d4dc;
+    --text: #131722;
+    --muted: #6a6d78;
+}
+
+html,
+body {
+    height: 100%;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-text-size-adjust: 100%;
+}
+
+/* The page itself never scrolls or rubber-bands; only the chart moves. */
+body {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Keeps the chart clear of the notch, the status bar and the home indicator. */
+#tv_chart_container {
+    position: absolute;
+    top: env(safe-area-inset-top);
+    right: env(safe-area-inset-right);
+    bottom: env(safe-area-inset-bottom);
+    left: env(safe-area-inset-left);
+}
+
+body.phone #tv_chart_container {
+    bottom: calc(env(safe-area-inset-bottom) + 2.5rem);
+}
+
+#bar {
+    position: absolute;
+    right: env(safe-area-inset-right);
+    bottom: env(safe-area-inset-bottom);
+    left: env(safe-area-inset-left);
+    box-sizing: border-box;
+    height: 2.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0.5rem 0 0.9rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    border-top: 1px solid var(--border);
+}
+
+#conn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+#conn i {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--warn);
+}
+
+#conn[data-state="live"] i {
+    background: #26a69a;
+}
+
+#conn[data-state="offline"] i {
+    background: var(--danger);
+}
+
+.button.small {
+    min-height: 2rem;
+    padding: 0 0.8rem;
+    font-size: 0.8rem;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+#gate {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(1.5rem + env(safe-area-inset-top)) 1.5rem calc(1.5rem + env(safe-area-inset-bottom));
+}
+
+.card {
+    width: min(24rem, 100%);
+}
+
+.card h1 {
+    margin: 0 0 0.5rem;
+    font-size: 1.2rem;
+    font-weight: 600;
+}
+
+.card p {
+    margin: 0 0 1.25rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 2.5rem;
+    padding: 0 0.9rem;
+    font: inherit;
+    font-weight: 500;
+    color: var(--text);
+    text-decoration: none;
+    white-space: nowrap;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.button.primary {
+    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.button.danger {
+    color: var(--danger);
+}
+
+.button.wide {
+    width: 100%;
+    margin-top: 0.6rem;
+}
+
+.button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.button:focus-visible,
+.icon:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+dialog#menu {
+    width: min(24rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding: 0;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow-y: auto;
+}
+
+dialog#menu::backdrop {
+    background: rgb(0 0 0 / 0.55);
+}
+
+dialog#menu header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.75rem 0.75rem 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+dialog#menu h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.icon {
+    width: 2.25rem;
+    height: 2.25rem;
+    font-size: 1.4rem;
+    line-height: 1;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+dialog#menu section {
+    padding: 0.9rem 1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+dialog#menu section:last-of-type {
+    border-bottom: 0;
+}
+
+dialog#menu form {
+    margin: 0;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.row + .row {
+    margin-top: 0.9rem;
+}
+
+.label {
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.value {
+    font-variant-numeric: tabular-nums;
+}
+
+.value.warn {
+    color: var(--warn);
+}
+
+.hint {
+    margin: 0.6rem 0 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+}

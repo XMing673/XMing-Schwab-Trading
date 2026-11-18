@@ -1,0 +1,12 @@
+# Copy to .dev.vars for `npm run dev` against the real Schwab API.
+# In production these are set with `wrangler secret put <NAME>`, never in a file.
+
+SCHWAB_CLIENT_ID=
+SCHWAB_CLIENT_SECRET=
+
+# Browser login password, at least 12 characters.
+ACCESS_PASSWORD=
+
+# Optional: bearer token for /mcp, at least 32 characters. Leave empty to keep MCP off.
+# Generate one with: openssl rand -hex 32
+MCP_TOKEN=

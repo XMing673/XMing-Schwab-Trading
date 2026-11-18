@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "schwab-terminal",
+  "main": "src/index.ts",
+  // 2026-11-17 or later is required: from that date request.signal reports a closed browser tab.
+  "compatibility_date": "2026-11-17",
+
+  // Every request goes through the Worker first so that static files sit behind the login too.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+
+  "durable_objects": {
+    "bindings": [{ "name": "GATEWAY", "class_name": "Gateway" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Gateway"] }],
+
+  "vars": {
+    // "false" allows placing orders from the chart. Keep "true" until you have checked everything else.
+    "ONLY_READ": "true",
+    // "true" also exposes order tools to MCP clients. Needs ONLY_READ=false as well.
+    "MCP_ALLOW_TRADING": "false",
+    // Where the TradingView library is fetched from when it is not in public/charting_library.
+    "TV_LIBRARY_ORIGIN": "https://trading-terminal.tradingview-widget.com",
+    // "market": keep the Schwab connection for push on weekdays 07:00-20:00 New York time. "always": around the clock.
+    "PUSH_WINDOW": "market"
+  },
+
+  "observability": { "enabled": true },
+  "preview_urls": false
+}

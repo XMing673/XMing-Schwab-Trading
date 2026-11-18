@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#131722">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Schwab">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="robots" content="noindex">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" href="/icons/icon-192.png">
+    <title>Schwab Terminal</title>
+    <link rel="stylesheet" href="/app.css">
+</head>
+
+<body>
+    <div id="tv_chart_container"></div>
+
+    <!-- Phones only: connection state and the way into settings, always within reach of a thumb. -->
+    <footer id="bar" hidden>
+        <span id="conn" data-state="connecting"><i aria-hidden="true"></i><span id="conn-text"></span></span>
+        <button type="button" class="button small" id="bar-menu"></button>
+    </footer>
+
+    <!-- Shown instead of the chart when something has to happen first (connect Schwab, load error). -->
+    <main id="gate" hidden>
+        <div class="card">
+            <h1 id="gate-title"></h1>
+            <p id="gate-text"></p>
+            <a id="gate-action" class="button primary" hidden></a>
+        </div>
+    </main>
+
+    <dialog id="menu" aria-labelledby="menu-title">
+        <header>
+            <h2 id="menu-title"></h2>
+            <button type="button" class="icon" id="menu-close" aria-label="Close">&times;</button>
+        </header>
+
+        <section>
+            <div class="row">
+                <div>
+                    <div class="label" id="auth-label"></div>
+                    <div class="value" id="auth-value"></div>
+                </div>
+                <a class="button" id="auth-renew" href="/oauth/login"></a>
+            </div>
+            <div class="row">
+                <div>
+                    <div class="label" id="mode-label"></div>
+                    <div class="value" id="mode-value"></div>
+                </div>
+            </div>
+        </section>
+
+        <section>
+            <div class="row">
+                <div>
+                    <div class="label" id="push-label"></div>
+                    <div class="value" id="push-value"></div>
+                </div>
+                <button type="button" class="button" id="push-toggle"></button>
+            </div>
+            <p class="hint" id="push-hint" hidden></p>
+            <button type="button" class="button wide" id="push-test" hidden></button>
+        </section>
+
+        <section>
+            <button type="button" class="button wide" id="theme-toggle"></button>
+            <form method="post" action="/auth/logout">
+                <button type="submit" class="button wide danger" id="logout"></button>
+            </form>
+        </section>
+    </dialog>
+
+    <script type="module" src="/app.js"></script>
+</body>
+
+</html>
