@@ -172,6 +172,9 @@ export async function startMock({ port = 0, ticks = false } = {}) {
         // --- stand-in for the TradingView library host
         if (path.startsWith('/charting_library/')) {
             state.libraryRequests.push({ path, headers: req.headers });
+            if (path === '/charting_library/sameorigin.html') {
+                return send(res, 200, '<!DOCTYPE html><title>sameorigin.html</title>', { 'Content-Type': 'text/html' });
+            }
             if (path === '/charting_library/hello.0123456789abcdef0123.js') {
                 return send(res, 200, 'export const hello = "from upstream";', { 'Content-Type': 'text/javascript', ETag: '"abc"' });
             }

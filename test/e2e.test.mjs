@@ -359,6 +359,16 @@ test('charting library: fetched from the configured origin without leaking the s
     assert.equal((await user.request('/charting_library/missing.js')).status, 404);
 });
 
+test('charting library: the page its frame is loaded from is served and may be framed by this site', async () => {
+    // The chart runs in a frame loaded from this file (see IFRAME_FEATURES in public/app.js).
+    const res = await user.request('/charting_library/sameorigin.html');
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /^text\/html/);
+    assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+    assert.equal(res.headers.get('x-frame-options'), null);
+    assert.equal((await browser(gw.origin).request('/charting_library/sameorigin.html')).status, 401, 'and it sits behind the sign-in like everything else');
+});
+
 test('MCP: bearer token, both protocol eras, read-only tool set', async () => {
     const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
     const modernHeaders = (method, name) => ({ 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': method, ...(name ? { 'Mcp-Name': name } : {}) });

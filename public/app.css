@@ -1,5 +1,9 @@
 :root {
     color-scheme: dark;
+    /* The colour of the chart's own toolbars. The page shows through around the chart (behind the
+       status bar, the home indicator and the notch), and in this colour those strips read as part
+       of the chart instead of as borders. */
+    --chrome: #0f0f0f;
     --bg: #131722;
     --surface: #1e222d;
     --border: #363a45;
@@ -12,6 +16,7 @@
 
 :root[data-theme="light"] {
     color-scheme: light;
+    --chrome: #ffffff;
     --bg: #ffffff;
     --surface: #f0f3fa;
     --border: #d1d4dc;
@@ -23,7 +28,7 @@ html,
 body {
     height: 100%;
     margin: 0;
-    background: var(--bg);
+    background: var(--chrome);
     color: var(--text);
     font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     -webkit-text-size-adjust: 100%;
@@ -39,6 +44,18 @@ body {
     -webkit-tap-highlight-color: transparent;
 }
 
+/* A home-screen app draws the status bar over the page, always in white, so the strip behind it
+   stays dark in the light theme too. In a browser tab the inset is zero and nothing is drawn. */
+body::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: env(safe-area-inset-top);
+    background: #0f0f0f;
+}
+
 /* Keeps the chart clear of the notch, the status bar and the home indicator. */
 #tv_chart_container {
     position: absolute;
@@ -46,6 +63,26 @@ body {
     right: env(safe-area-inset-right);
     bottom: env(safe-area-inset-bottom);
     left: env(safe-area-inset-left);
+    background: var(--chrome);
+    /* Until the chart's own stylesheet arrives its frame holds an empty document. A browser
+       keeps such a frame see-through only when the frame and that document agree on a colour
+       scheme, and an empty document is "light". Declaring the same here lets the background
+       and the note below show through, instead of a white rectangle. */
+    color-scheme: light;
+    isolation: isolate;
+}
+
+/* "Loading the chart…", behind the frame; the chart covers it as soon as it draws anything. */
+#tv_chart_container::before {
+    content: attr(data-note);
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.9rem;
+    color: var(--muted);
 }
 
 body.phone #tv_chart_container {
@@ -122,6 +159,36 @@ body.phone #tv_chart_container {
     margin: 0 0 1.25rem;
     color: var(--muted);
     overflow-wrap: anywhere;
+}
+
+/* Sits over the chart area while the chart is taking too long, so a failed load is never just a blank screen. */
+#slow {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    box-sizing: border-box;
+    width: min(24rem, calc(100% - 2rem));
+    padding: 1.1rem 1.1rem 0.9rem;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    transform: translate(-50%, -50%);
+}
+
+#slow .actions {
+    display: flex;
+    gap: 0.6rem;
+}
+
+/* Meant to be read out or copied, so it stays selectable. */
+.diag {
+    margin: 0.8rem 0 0;
+    font: 0.72rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    -webkit-user-select: text;
+    user-select: text;
 }
 
 .button {
@@ -250,4 +317,15 @@ dialog#menu form {
     margin: 0.6rem 0 0;
     font-size: 0.85rem;
     color: var(--muted);
+}
+
+dialog#menu details {
+    padding: 0.7rem 1rem 0.9rem;
+    border-top: 1px solid var(--border);
+}
+
+dialog#menu summary {
+    font-size: 0.8rem;
+    color: var(--muted);
+    cursor: pointer;
 }

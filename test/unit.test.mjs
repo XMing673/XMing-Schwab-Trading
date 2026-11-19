@@ -6,6 +6,7 @@ import { classifyEvent, describeEvent, describeOrder, extractActivityEvents, inT
 import { buildPushRequest, generateVapidKeys, isAllowedPushEndpoint } from '../src/webpush.ts';
 import { handleMcp } from '../src/mcp.ts';
 import { createPushReceiver, verifyVapid } from './mock-schwab.mjs';
+import { readFileSync } from 'node:fs';
 
 const cmd = (service, command, keys, fields) => ({ service, command, parameters: { keys, fields } });
 
@@ -232,4 +233,15 @@ test('mcp: order tools build a Schwab order when trading is enabled', async () =
     body = await (await handleMcp(legacy({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'place_order', arguments: { ...args, limit_price: undefined } } }), deps)).json();
     assert.equal(body.result.isError, true, 'a limit order without a price is refused before it is sent');
     assert.equal(deps.calls.length, 1);
+});
+
+// ---- Page script ----------------------------------------------------------------------------
+
+test('the chart frame is loaded from a same-origin page, not from a blob: URL', () => {
+    // Safari, and every browser on iOS, leaves SameSite cookies off requests made from a blob:
+    // frame. Behind the sign-in that turns every file the chart asks for into a 401 and the
+    // screen stays blank. No test here runs a WebKit browser, so this guards the setting itself.
+    const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+    assert.match(source, /const IFRAME_FEATURES = \[[^\]]*'iframe_loading_same_origin'/);
+    assert.match(source, /enabled_features: \[\.\.\.IFRAME_FEATURES\b/);
 });

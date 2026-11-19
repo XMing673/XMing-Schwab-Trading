@@ -22,10 +22,14 @@ function currentTheme() {
     return localStorage.getItem('theme') === 'light' ? 'light' : 'dark';
 }
 
+// The chart's own toolbar colour in each theme. The page uses it everywhere the chart does not
+// reach (see --chrome in app.css), so the edges of the screen match the chart.
+const CHROME = { dark: '#0f0f0f', light: '#ffffff' };
+
 function applyTheme(theme) {
     localStorage.setItem('theme', theme);
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#ffffff' : '#131722';
+    document.querySelector('meta[name="theme-color"]').content = CHROME[theme];
 }
 
 applyTheme(currentTheme());
@@ -54,6 +58,130 @@ function showGate(title, text, action) {
         link.href = action.href;
     }
     $('gate').hidden = false;
+}
+
+// ---- Diagnostics --------------------------------------------------------------------------
+
+// Phones and tablets have no console. These few lines say which browser is running and whether
+// the chart library's files got through, short enough to read back or copy.
+const diagnostics = { library: '', errors: [] };
+let chartIsReady = false;
+
+function noteError(text) {
+    if (diagnostics.errors.length < 3) diagnostics.errors.push(String(text).slice(0, 120));
+}
+
+window.addEventListener('error', (e) => noteError(e.message || 'script error'));
+window.addEventListener('unhandledrejection', (e) => noteError(e.reason?.message || e.reason || 'rejected promise'));
+
+function engineName() {
+    const ua = navigator.userAgent;
+    const ios = /(?:iPhone|iPad|CPU) OS (\d+[_\d]*)/.exec(ua)?.[1]?.replace(/_/g, '.');
+    const safari = /Version\/([\d.]+).*Safari/.exec(ua)?.[1];
+    const chrome = /(?:Chrome|CriOS)\/([\d.]+)/.exec(ua)?.[1];
+    const parts = [];
+    if (ios) parts.push(`iOS ${ios}`);
+    else if (isIOS) parts.push('iPadOS');
+    if (chrome) parts.push(`Chrome ${chrome.split('.')[0]}`);
+    else if (safari) parts.push(`Safari ${safari}`);
+    return parts.join(' ') || ua.slice(0, 60);
+}
+
+function chartFrame() {
+    return document.querySelector('#tv_chart_container iframe');
+}
+
+// Top / right / bottom / left space the system keeps for the status bar, the home indicator and
+// the notch, in CSS pixels. Non-zero only in a home-screen app or on a notched phone.
+function safeAreaInsets() {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;'
+        + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    document.body.append(probe);
+    const style = getComputedStyle(probe);
+    const insets = [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].map((v) => Math.round(parseFloat(v) || 0));
+    probe.remove();
+    return insets.join('/');
+}
+
+function diagnosticsText() {
+    const frame = chartFrame();
+    let frameState = 'none';
+    if (frame) {
+        try {
+            const doc = frame.contentDocument;
+            const kind = frame.getAttribute('src')?.startsWith('blob:') ? 'blob' : 'same-origin';
+            frameState = `${kind}, ${doc?.scripts.length ?? '?'} scripts, ${doc?.body?.childElementCount ?? '?'} nodes`;
+        } catch (err) {
+            frameState = `blocked (${err.name})`;
+        }
+    }
+    const lines = [
+        `${engineName()} | ${standalone ? 'home screen' : 'browser tab'}`,
+        `window ${innerWidth}x${innerHeight} | screen ${screen.width}x${screen.height} | insets ${safeAreaInsets()}`,
+        `chart: ${chartIsReady ? 'ready' : window.tv ? 'loading' : 'not started'} | stream: ${$('conn').dataset.state}`,
+        `frame: ${frameState}`,
+    ];
+    if (diagnostics.library) lines.push(`library: ${diagnostics.library}`);
+    if (diagnostics.errors.length) lines.push(`errors: ${diagnostics.errors.join(' | ')}`);
+    return lines.join('\n');
+}
+
+// Re-requests, from inside the chart frame, the first script that frame asked for. This is the
+// request that matters: a frame whose requests do not carry the sign-in gets 401 here even
+// while this page itself is signed in. Returns the HTTP status, or 0 for a network failure.
+async function probeLibrary() {
+    let from = window;
+    let url = '/charting_library/charting_library.esm.js';
+    try {
+        const frame = chartFrame();
+        const script = frame?.contentDocument?.querySelector('script[src]');
+        if (script && typeof frame.contentWindow.fetch === 'function') {
+            from = frame.contentWindow;
+            url = script.src;
+        }
+    } catch {
+        // The frame is not readable from here; ask from this page instead.
+    }
+    const name = new URL(url, location.href).pathname.split('/').pop().slice(0, 28);
+    try {
+        const res = await from.fetch(url, { method: 'HEAD', cache: 'no-store' });
+        diagnostics.library = `${name} ${res.status}${from === window ? ' (asked from the page)' : ''}`;
+        return res.status;
+    } catch (err) {
+        diagnostics.library = `${name} ${err.name}`;
+        return 0;
+    }
+}
+
+const CHART_SLOW_MS = 20_000;
+let chartWatchdog = null;
+
+// If the chart is still not up after a while, say so instead of leaving a blank screen.
+function watchChartLoad() {
+    clearTimeout(chartWatchdog);
+    chartWatchdog = setTimeout(async () => {
+        if (chartIsReady) return;
+        const libraryStatus = await probeLibrary();
+        if (chartIsReady) return;
+        $('slow-title').textContent = t('图表还没有加载出来', 'The chart has not loaded yet');
+        $('slow-text').textContent =
+            libraryStatus === 401 ? t('图表库的请求没有带上登录状态。请退出后重新登录再试。', 'The chart library\'s requests are not signed in. Sign out, sign in again and retry.')
+            : libraryStatus === 404 ? t('没有找到图表库文件，请检查部署里的 TV_LIBRARY_ORIGIN 设置。', 'The chart library files were not found. Check TV_LIBRARY_ORIGIN in the deployment.')
+            : libraryStatus === 0 ? t('连不上服务器，请检查网络后重新加载。', 'The server cannot be reached. Check the connection and reload.')
+            : t('网络较慢时可以再等一会儿，也可以重新加载。', 'On a slow connection it may just need longer. You can also reload.');
+        $('slow-retry').textContent = t('重新加载', 'Reload');
+        $('slow-menu').textContent = t('设置', 'Settings');
+        $('slow-diag').textContent = diagnosticsText();
+        $('slow').hidden = false;
+    }, CHART_SLOW_MS);
+}
+
+function chartLoaded() {
+    chartIsReady = true;
+    clearTimeout(chartWatchdog);
+    $('slow').hidden = true;
+    delete $('tv_chart_container').dataset.note;
 }
 
 function describeRemaining(ms) {
@@ -132,7 +260,7 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !adapter) return;
     reviveStream();
     adapter.refreshAccount();
-    loadStatus().then(renderMenu).catch(() => { });
+    loadStatus().then(() => $('menu').open && renderMenu()).catch(() => { });
 });
 window.addEventListener('pageshow', (e) => {
     if (e.persisted && adapter) reviveStream();
@@ -160,8 +288,10 @@ function sameKey(buffer, bytes) {
     return current.length === bytes.length && current.every((b, i) => b === bytes[i]);
 }
 
+// The push service is only asked once notifications have been allowed. Before that there is
+// nothing to find, and some WebKit builds fail badly on the lookup itself.
 async function currentSubscription() {
-    if (!pushSupported) return null;
+    if (!pushSupported || Notification.permission !== 'granted') return null;
     const registration = await navigator.serviceWorker.getRegistration();
     return registration ? registration.pushManager.getSubscription() : null;
 }
@@ -205,7 +335,7 @@ async function disablePush() {
 
 // ---- Menu ---------------------------------------------------------------------------------
 
-async function renderMenu() {
+function renderMenuStatus() {
     $('menu-title').textContent = t('设置', 'Settings');
     $('menu-close').setAttribute('aria-label', t('关闭', 'Close'));
 
@@ -220,6 +350,16 @@ async function renderMenu() {
         ? t('只读（下单已禁用）', 'Read-only (orders disabled)')
         : t('可下单', 'Orders enabled');
 
+    $('diag-title').textContent = t('诊断信息', 'Diagnostics');
+    $('diag-text').textContent = diagnosticsText();
+}
+
+let pushRowRender = 0;
+
+// Fills in the notification row. Runs to completion without waiting unless notifications are
+// already allowed, and whatever the push service does, the rest of the panel is unaffected.
+async function renderPushRow() {
+    const render = ++pushRowRender;
     $('push-label').textContent = t('成交通知', 'Fill notifications');
     const toggle = $('push-toggle');
     const hint = $('push-hint');
@@ -238,7 +378,15 @@ async function renderMenu() {
         return;
     }
 
-    const subscribed = Boolean(await currentSubscription()) && Notification.permission === 'granted';
+    let subscribed = false;
+    if (Notification.permission === 'granted') {
+        try {
+            subscribed = Boolean(await currentSubscription());
+        } catch (err) {
+            console.warn('push state:', err);
+        }
+        if (render !== pushRowRender) return; // a newer render has taken over
+    }
     $('push-value').textContent = subscribed ? t('已开启', 'On') : t('未开启', 'Off');
     toggle.hidden = false;
     toggle.textContent = subscribed ? t('关闭', 'Turn off') : t('开启', 'Turn on');
@@ -248,6 +396,11 @@ async function renderMenu() {
     hint.textContent = status?.push?.window === 'always'
         ? t('后台全天保持连接，成交和订单被拒时推送。', 'The gateway stays connected around the clock and notifies on fills and rejections.')
         : t('美东时间工作日 07:00–20:00 保持后台连接，成交和订单被拒时推送。', 'The gateway stays connected on weekdays 07:00–20:00 New York time and notifies on fills and rejections.');
+}
+
+async function renderMenu() {
+    renderMenuStatus();
+    await renderPushRow();
 }
 
 async function runMenuAction(button, action) {
@@ -283,11 +436,23 @@ $('theme-toggle').addEventListener('click', () => {
 $('theme-toggle').textContent = t('切换深色 / 浅色', 'Switch light / dark');
 $('bar-menu').textContent = t('设置', 'Settings');
 $('bar-menu').addEventListener('click', openMenu);
+$('slow-retry').addEventListener('click', () => location.reload());
+$('slow-menu').addEventListener('click', openMenu);
+$('diag').addEventListener('toggle', async () => {
+    if (!$('diag').open) return;
+    $('diag-text').textContent = diagnosticsText();
+    await probeLibrary();
+    $('diag-text').textContent = diagnosticsText();
+});
 $('logout').textContent = t('退出登录', 'Sign out');
 
-async function openMenu() {
-    await renderMenu();
+// Signing out, renewing Schwab and the theme all live in this panel, so it opens before
+// anything asynchronous gets a chance to fail.
+function openMenu() {
+    renderMenuStatus();
+    const pushRow = renderPushRow();
     if (!$('menu').open) $('menu').showModal();
+    return pushRow;
 }
 
 // ---- Chart --------------------------------------------------------------------------------
@@ -306,6 +471,12 @@ function tradingViewLocale() {
 const PHONE_ENABLED = ['hide_left_toolbar_by_default', 'hide_right_toolbar'];
 const PHONE_DISABLED = ['open_account_manager', 'header_fullscreen_button'];
 
+// By default the library builds its iframe from a blob: URL. WebKit (Safari, and every browser
+// on iOS) does not send SameSite=Lax or Strict cookies with requests made from a blob: document,
+// so behind the sign-in the library's own files come back 401 and the chart stays blank. This
+// flag makes the library load charting_library/sameorigin.html instead. Measured in Safari 27.3.
+const IFRAME_FEATURES = ['iframe_loading_same_origin'];
+
 async function startTerminal() {
     const { widget } = await import('/charting_library/charting_library.esm.js');
     adapter = new TradingAdapter('');
@@ -315,12 +486,15 @@ async function startTerminal() {
     }
     setConnection('connecting');
     openStream();
+    $('tv_chart_container').dataset.note = t('正在加载图表…', 'Loading the chart…');
+    watchChartLoad();
 
     window.tv = new widget({
         library_path: '/charting_library/',
         container: 'tv_chart_container',
         locale: tradingViewLocale(),
         theme: currentTheme(),
+        loading_screen: { backgroundColor: CHROME[currentTheme()] },
         symbol: 'SPY',
         interval: 'D',
         symbol_search_request_delay: 1000,
@@ -332,7 +506,7 @@ async function startTerminal() {
         workers: true,
 
         disabled_features: ['show_symbol_logos', 'dom_widget', 'chart_template_storage', ...(isPhone ? PHONE_DISABLED : [])],
-        enabled_features: [...(isPhone ? PHONE_ENABLED : []), 'header_saveload', 'study_templates', 'drawing_templates', 'saveload_separate_drawings_storage', 'move_logo_to_main_pane', 'chart_style_hilo', 'chart_style_hilo_last_price', 'prefer_quote_short_name', 'display_legend_on_all_charts', 'display_data_mode', 'hide_price_scale_global_last_bar_value', 'pre_post_market_sessions', 'show_average_close_price_line_and_label', 'chart_drag_export', 'pre_post_market_price_line', 'legend_last_day_change', 'no_min_chart_width', 'low_density_bars', 'show_buy_sell_buttons_on_unsupported_resolution'],
+        enabled_features: [...IFRAME_FEATURES, ...(isPhone ? PHONE_ENABLED : []), 'header_saveload', 'study_templates', 'drawing_templates', 'saveload_separate_drawings_storage', 'move_logo_to_main_pane', 'chart_style_hilo', 'chart_style_hilo_last_price', 'prefer_quote_short_name', 'display_legend_on_all_charts', 'display_data_mode', 'hide_price_scale_global_last_bar_value', 'pre_post_market_sessions', 'show_average_close_price_line_and_label', 'chart_drag_export', 'pre_post_market_price_line', 'legend_last_day_change', 'no_min_chart_width', 'low_density_bars', 'show_buy_sell_buttons_on_unsupported_resolution'],
 
         auto_save_delay: 30,
         load_last_chart: true,
@@ -367,6 +541,7 @@ async function startTerminal() {
     });
 
     window.tv.chartReady().then(() => {
+        chartLoaded();
         window.tv.subscribe('activeChartChanged', (chartIndex) => {
             loadOptionExpirations(window.tv.chart(chartIndex).symbol());
         });
