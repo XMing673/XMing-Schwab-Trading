@@ -23,10 +23,21 @@
 <body>
     <div id="tv_chart_container"></div>
 
-    <!-- Phones only: connection state and the way into settings, always within reach of a thumb. -->
+    <!-- Always-visible status strip: live stream state, Schwab 7-day auth countdown, settings & sign-out. -->
     <footer id="bar" hidden>
-        <span id="conn" data-state="connecting"><i aria-hidden="true"></i><span id="conn-text"></span></span>
-        <button type="button" class="button small" id="bar-menu"></button>
+        <div class="bar-group">
+            <span id="conn" data-state="connecting"><i aria-hidden="true"></i><span id="conn-text"></span></span>
+            <span class="bar-sep desktop-only" aria-hidden="true">·</span>
+            <span id="bar-mode" class="desktop-only"></span>
+        </div>
+        <div class="bar-group">
+            <span id="bar-auth"></span>
+            <a class="bar-link desktop-only" id="bar-renew" href="/oauth/login"></a>
+            <button type="button" class="button small" id="bar-menu"></button>
+            <form method="post" action="/auth/logout" class="bar-logout-form desktop-only">
+                <button type="submit" class="button small danger" id="bar-logout"></button>
+            </form>
+        </div>
     </footer>
 
     <!-- Shown over the chart area if the chart still has not loaded after a while. -->

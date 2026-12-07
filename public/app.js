@@ -18,8 +18,6 @@ const DEFAULT_WATCHLIST = ['SPY', 'QQQ', 'NVDA', 'AAPL', 'MSFT', 'TSLA', 'AMZN',
 let adapter = null;
 let status = null;
 let terminalActive = false;
-let headerStatusDot = null;
-let headerStatusLabel = null;
 
 // ---- Theme & Responsive Chrome ------------------------------------------------------------
 
@@ -43,7 +41,8 @@ function syncPhoneChrome() {
     isPhone = phoneQuery.matches;
     if (!terminalActive) return;
     document.body.classList.toggle('phone', isPhone);
-    $('bar').hidden = !isPhone;
+    $('bar').hidden = false;
+    renderBarStatus();
 }
 
 phoneQuery.addEventListener('change', syncPhoneChrome);
@@ -59,6 +58,7 @@ async function loadStatus() {
     if (!res.ok) throw new Error(`status ${res.status}`);
     status = await res.json();
     adapter?.setDevMode(Boolean(status.dev));
+    renderBarStatus();
     return status;
 }
 
@@ -204,9 +204,34 @@ function describeRemaining(ms) {
     return t('不足 1 小时', 'Less than 1 h left');
 }
 
+function describeRemainingShort(ms) {
+    if (ms <= 0) return t('授权已过期', 'Auth expired');
+    const hours = Math.floor(ms / 3_600_000);
+    const days = Math.floor(hours / 24);
+    if (days >= 1) return t(`授权剩余 ${days}天${hours % 24}小时`, `Auth ${days}d ${hours % 24}h`);
+    if (hours >= 1) return t(`授权剩余 ${hours}小时`, `Auth ${hours}h`);
+    return t('授权不足1小时', 'Auth <1h');
+}
+
 function authRemaining() {
     const expires = status?.schwab?.refreshExpiresAt;
     return expires ? new Date(expires).getTime() - Date.now() : 0;
+}
+
+function renderBarStatus() {
+    if (!status?.schwab?.authenticated) return;
+    const remaining = authRemaining();
+    const barAuth = $('bar-auth');
+    if (barAuth) {
+        barAuth.textContent = isPhone
+            ? describeRemainingShort(remaining)
+            : `${t('Schwab 授权：', 'Schwab auth: ')}${describeRemaining(remaining)}`;
+        barAuth.classList.toggle('warn', remaining < EXPIRY_WARNING_MS);
+    }
+    const barMode = $('bar-mode');
+    if (barMode) {
+        barMode.textContent = status?.onlyRead ? t('只读模式', 'Read-only') : t('实盘可下单', 'Trading enabled');
+    }
 }
 
 // ---- Stream to the gateway ----------------------------------------------------------------
@@ -221,18 +246,6 @@ const CONNECTION_TEXT = {
     offline: () => t('连接中断，正在重连…', 'Connection lost, retrying…'),
 };
 
-const HEADER_BADGE_TEXT = {
-    connecting: () => t('连接中 · 设置', 'Connecting · Settings'),
-    live: () => t('实时 · 设置', 'Live · Settings'),
-    offline: () => t('重连中 · 设置', 'Offline · Settings'),
-};
-
-const DOT_COLORS = {
-    connecting: '#f7a600',
-    live: '#26a69a',
-    offline: '#f23645',
-};
-
 function updateStreamSummary() {
     const state = $('conn').dataset.state || 'connecting';
     const subs = adapter?.subscribedSymbolCount ?? 0;
@@ -243,8 +256,6 @@ function updateStreamSummary() {
         const suffix = subs > 0 ? t(`（已订阅 ${subs} 个标的）`, ` (${subs} symbols)`) : '';
         streamVal.textContent = `${CONNECTION_TEXT[state]()}${suffix}`;
     }
-    if (headerStatusDot) headerStatusDot.style.background = DOT_COLORS[state] || DOT_COLORS.connecting;
-    if (headerStatusLabel) headerStatusLabel.textContent = HEADER_BADGE_TEXT[state]();
 }
 
 function setConnection(state) {
@@ -311,7 +322,10 @@ window.addEventListener('pageshow', (e) => {
     if (e.persisted && adapter) reviveStream();
 });
 setInterval(() => {
-    if (adapter && document.visibilityState === 'visible') reviveStream();
+    if (adapter && document.visibilityState === 'visible') {
+        reviveStream();
+        renderBarStatus();
+    }
 }, 15_000);
 
 // ---- Push notifications -------------------------------------------------------------------
@@ -482,8 +496,10 @@ $('lang-toggle').addEventListener('click', () => {
     localStorage.setItem('lang', zh ? 'en' : 'zh');
     location.reload();
 });
+$('bar-renew').textContent = t('重新授权', 'Renew');
 $('bar-menu').textContent = t('设置', 'Settings');
 $('bar-menu').addEventListener('click', openMenu);
+$('bar-logout').textContent = t('退出登录', 'Sign out');
 $('slow-retry').addEventListener('click', () => location.reload());
 $('slow-menu').addEventListener('click', openMenu);
 $('diag').addEventListener('toggle', async () => {
@@ -612,16 +628,9 @@ async function startTerminal(libraryPromise) {
 
     window.tv.headerReady().then(async () => {
         const button = window.tv.createButton({ align: 'right' });
-        button.setAttribute('title', t('实时状态、授权、通知与主题设置', 'Stream status, authorization, notifications & theme'));
-        button.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:0 10px;cursor:pointer;user-select:none;font-weight:500;';
-
-        const dot = document.createElement('span');
-        dot.style.cssText = `width:7px;height:7px;border-radius:50%;flex-shrink:0;background:${DOT_COLORS[$('conn').dataset.state] || DOT_COLORS.connecting};`;
-        const label = document.createElement('span');
-        headerStatusDot = dot;
-        headerStatusLabel = label;
-        button.append(dot, label);
-        updateStreamSummary();
+        button.textContent = t('设置', 'Settings');
+        button.setAttribute('title', t('授权有效期、成交通知、主题与退出登录', 'Authorization expiry, notifications, theme & sign out'));
+        button.style.cursor = 'pointer';
         button.addEventListener('click', openMenu);
 
         window.watchlistApi = await window.tv.watchList();
@@ -682,8 +691,8 @@ async function loadOptionExpirations(rawSymbol) {
         });
 
         const dropdown = await window.tv.createDropdown({
-            title: t(`${symbol} 期权链`, `${symbol} Options`),
-            tooltip: t('选择到期日并将期权链载入右侧自选列表', 'Load option chain for an expiration into Watchlist'),
+            title: t('期权链', 'Options'),
+            tooltip: t(`${symbol} 期权到期日（载入右侧自选列表）`, `${symbol} option expirations (load into Watchlist)`),
             align: 'left',
             items,
         });
@@ -737,7 +746,7 @@ async function optionsToWatchlist(targetDate, symbol) {
     } catch (error) {
         console.error('option_to_watchlist error:', error);
     } finally {
-        optionsDropdown?.applyOptions?.({ title: t(`${symbol} 期权链`, `${symbol} Options`) });
+        optionsDropdown?.applyOptions?.({ title: t('期权链', 'Options') });
     }
 }
 
