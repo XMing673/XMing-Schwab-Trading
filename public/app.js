@@ -504,6 +504,7 @@ $('slow-retry').addEventListener('click', () => location.reload());
 $('slow-menu').addEventListener('click', openMenu);
 $('diag').addEventListener('toggle', async () => {
     if (!$('diag').open) return;
+    if (!diagnostics.library) diagnostics.library = t('正在检测…', 'checking…');
     $('diag-text').textContent = diagnosticsText();
     await probeLibrary();
     $('diag-text').textContent = diagnosticsText();

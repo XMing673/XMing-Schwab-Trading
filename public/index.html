@@ -66,55 +66,57 @@
             <button type="button" class="icon" id="menu-close" aria-label="Close">&times;</button>
         </header>
 
-        <section>
-            <div class="row">
-                <div>
-                    <div class="label" id="stream-label"></div>
-                    <div class="value status-line"><span class="dot" id="menu-stream-dot" data-state="connecting"></span><span id="stream-value"></span></div>
+        <div class="menu-body">
+            <section>
+                <div class="row">
+                    <div>
+                        <div class="label" id="stream-label"></div>
+                        <div class="value status-line"><span class="dot" id="menu-stream-dot" data-state="connecting"></span><span id="stream-value"></span></div>
+                    </div>
                 </div>
-            </div>
-            <div class="row">
-                <div>
-                    <div class="label" id="auth-label"></div>
-                    <div class="value" id="auth-value"></div>
+                <div class="row">
+                    <div>
+                        <div class="label" id="auth-label"></div>
+                        <div class="value" id="auth-value"></div>
+                    </div>
+                    <a class="button" id="auth-renew" href="/oauth/login"></a>
                 </div>
-                <a class="button" id="auth-renew" href="/oauth/login"></a>
-            </div>
-            <div class="row">
-                <div>
-                    <div class="label" id="mode-label"></div>
-                    <div class="value" id="mode-value"></div>
+                <div class="row">
+                    <div>
+                        <div class="label" id="mode-label"></div>
+                        <div class="value" id="mode-value"></div>
+                    </div>
                 </div>
-            </div>
-        </section>
+            </section>
 
-        <section>
-            <div class="row">
-                <div>
-                    <div class="label" id="push-label"></div>
-                    <div class="value" id="push-value"></div>
+            <section>
+                <div class="row">
+                    <div>
+                        <div class="label" id="push-label"></div>
+                        <div class="value" id="push-value"></div>
+                    </div>
+                    <button type="button" class="button" id="push-toggle"></button>
                 </div>
-                <button type="button" class="button" id="push-toggle"></button>
-            </div>
-            <p class="hint" id="push-hint" hidden></p>
-            <button type="button" class="button wide" id="push-test" hidden></button>
-        </section>
+                <p class="hint" id="push-hint" hidden></p>
+                <button type="button" class="button wide" id="push-test" hidden></button>
+            </section>
 
-        <section>
-            <div class="button-grid">
-                <button type="button" class="button" id="theme-toggle"></button>
-                <button type="button" class="button" id="lang-toggle"></button>
-            </div>
-            <form method="post" action="/auth/logout">
-                <button type="submit" class="button wide danger" id="logout"></button>
-            </form>
-        </section>
+            <section>
+                <div class="button-grid">
+                    <button type="button" class="button" id="theme-toggle"></button>
+                    <button type="button" class="button" id="lang-toggle"></button>
+                </div>
+                <form method="post" action="/auth/logout">
+                    <button type="submit" class="button wide danger" id="logout"></button>
+                </form>
+            </section>
 
-        <!-- Phones and tablets have no console; this is what to send along when something looks wrong. -->
-        <details id="diag">
-            <summary id="diag-title"></summary>
-            <p class="diag" id="diag-text"></p>
-        </details>
+            <!-- Phones and tablets have no console; this is what to send along when something looks wrong. -->
+            <details id="diag">
+                <summary id="diag-title"></summary>
+                <p class="diag" id="diag-text"></p>
+            </details>
+        </div>
     </dialog>
 
     <script type="module" src="/app.js"></script>
