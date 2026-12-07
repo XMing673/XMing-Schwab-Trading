@@ -1,7 +1,8 @@
 // Tests for the pieces that run the same on Node and on Workers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SubscriptionRegistry, parseCommand, splitList } from '../src/subscriptions.ts';
+import { QuoteSnapshotCache, SubscriptionRegistry, parseCommand, parseCommands, splitList } from '../src/subscriptions.ts';
+import { TradingAdapter, calculateBarTime, computePriceScale, getNewYorkSession } from '../public/Adapter.js';
 import { classifyEvent, describeEvent, describeOrder, extractActivityEvents, inTradingWindow } from '../src/activity.ts';
 import { buildPushRequest, generateVapidKeys, isAllowedPushEndpoint } from '../src/webpush.ts';
 import { handleMcp } from '../src/mcp.ts';
@@ -33,13 +34,48 @@ test('subscriptions: SUBS replaces, removing the last key drops the service, unk
     assert.equal(registry.apply(cmd('CHART_EQUITY', 'SOMETHING', 'AAPL')), false);
 });
 
-test('subscriptions: command parsing', () => {
+test('subscriptions: command parsing and batched requests', () => {
     assert.deepEqual(parseCommand({ service: ' levelone_equities ', command: 'add', parameters: { keys: 'A' } }), {
         service: 'LEVELONE_EQUITIES', command: 'ADD', parameters: { keys: 'A' },
     });
+    assert.deepEqual(parseCommands({
+        requests: [
+            { service: 'levelone_equities', command: 'add', parameters: { keys: 'SPY' } },
+            { service: 'levelone_options', command: 'unsubs', parameters: { keys: 'SPY  261218C00600000' } },
+        ],
+    }), [
+        { service: 'LEVELONE_EQUITIES', command: 'ADD', parameters: { keys: 'SPY' } },
+        { service: 'LEVELONE_OPTIONS', command: 'UNSUBS', parameters: { keys: 'SPY  261218C00600000' } },
+    ]);
+    assert.ok('error' in parseCommands({ requests: [] }));
     assert.ok('error' in parseCommand({ service: '', command: 'ADD' }));
     assert.ok('error' in parseCommand([]));
     assert.deepEqual(splitList(' a ,b,, a'), ['a', 'b']);
+});
+
+test('quote snapshot cache: merges delta ticks and evicts unsubscribed symbols', () => {
+    const cache = new QuoteSnapshotCache();
+    cache.ingest({
+        data: [{
+            service: 'LEVELONE_EQUITIES',
+            timestamp: 1000,
+            content: [{ key: 'SPY', 1: 600.1, 2: 600.2, 3: 600.15, 8: 5000 }],
+        }],
+    });
+    cache.ingest({
+        data: [{
+            service: 'LEVELONE_EQUITIES',
+            timestamp: 2000,
+            content: [{ key: 'SPY', 3: 600.45, 8: 5200 }, { key: 'AAPL', 3: 240.1 }],
+        }],
+    });
+    const spySnap = cache.snapshotPayload('LEVELONE_EQUITIES', ['SPY']);
+    assert.equal(spySnap.data[0].timestamp, 2000);
+    assert.deepEqual(spySnap.data[0].content, [{ key: 'SPY', 1: 600.1, 2: 600.2, 3: 600.45, 8: 5200 }]);
+
+    cache.applyCommand(cmd('LEVELONE_EQUITIES', 'UNSUBS', 'SPY', '0'));
+    const remaining = cache.snapshotPayload();
+    assert.deepEqual(remaining.data[0].content, [{ key: 'AAPL', 3: 240.1 }]);
 });
 
 test('activity: fill events are extracted and described from the order', () => {
@@ -237,11 +273,137 @@ test('mcp: order tools build a Schwab order when trading is enabled', async () =
 
 // ---- Page script ----------------------------------------------------------------------------
 
-test('the chart frame is loaded from a same-origin page, not from a blob: URL', () => {
+test('the chart frame is loaded from a same-origin page, not from a blob: URL, and keeps the live price label visible', () => {
     // Safari, and every browser on iOS, leaves SameSite cookies off requests made from a blob:
     // frame. Behind the sign-in that turns every file the chart asks for into a 401 and the
     // screen stays blank. No test here runs a WebKit browser, so this guards the setting itself.
     const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
     assert.match(source, /const IFRAME_FEATURES = \[[^\]]*'iframe_loading_same_origin'/);
-    assert.match(source, /enabled_features: \[\.\.\.IFRAME_FEATURES\b/);
+    assert.match(source, /enabled_features: \[\s*\.\.\.IFRAME_FEATURES\b/);
+    assert.doesNotMatch(source, /hide_price_scale_global_last_bar_value/);
+    assert.doesNotMatch(source, /show_average_close_price_line_and_label/);
+    assert.doesNotMatch(source, /low_density_bars/);
+});
+
+test('adapter: New York session & Daily/Weekly/Monthly bar timestamps stay monotonic in any local timezone', () => {
+    // Mon Dec 7 2026 09:58 EST (22:58 Beijing time UTC+8)
+    const tickMorningEst = Date.parse('2026-12-07T14:58:20Z');
+    // Mon Dec 7 2026 12:30 EST (01:30 Dec 8 Beijing time UTC+8 — crossed midnight locally, still Dec 7 in NY!)
+    const tickAfternoonEst = Date.parse('2026-12-07T17:30:00Z');
+    // Mon Dec 7 2026 00:15 EST (midnight hour must be 0, not 24)
+    const tickMidnightEst = Date.parse('2026-12-07T05:15:00Z');
+
+    assert.equal(getNewYorkSession(tickMorningEst).isRegular, true);
+    assert.equal(getNewYorkSession(tickMidnightEst).hhmm, 15);
+    assert.equal(getNewYorkSession(tickMidnightEst).isExtended, false);
+
+    // Real Schwab daily candle timestamp (06:00Z) and mock daily candle timestamp (00:00Z)
+    const schwabDailyBar = Date.parse('2026-12-07T06:00:00Z');
+    const mockDailyBar = Date.parse('2026-12-07T00:00:00Z');
+
+    assert.equal(calculateBarTime(tickMorningEst, 'D', schwabDailyBar), schwabDailyBar);
+    assert.equal(calculateBarTime(tickAfternoonEst, 'D', schwabDailyBar), schwabDailyBar);
+    assert.equal(calculateBarTime(tickMorningEst, 'D', mockDailyBar), mockDailyBar);
+    assert.equal(calculateBarTime(tickAfternoonEst, 'D', mockDailyBar), mockDailyBar);
+
+    // Next US trading day advances cleanly beyond lastBarTime
+    const nextDayEst = Date.parse('2026-12-08T14:31:00Z');
+    assert.ok(calculateBarTime(nextDayEst, 'D', schwabDailyBar) > schwabDailyBar);
+
+    // Price scale precision across asset classes
+    assert.deepEqual(computePriceScale(0.01), { minmov: 1, pricescale: 100 });
+    assert.deepEqual(computePriceScale(0.05), { minmov: 5, pricescale: 100 });
+    assert.deepEqual(computePriceScale(0.25), { minmov: 25, pricescale: 100 });
+    assert.deepEqual(computePriceScale(0.5), { minmov: 50, pricescale: 100 });
+    assert.deepEqual(computePriceScale(0.0001), { minmov: 1, pricescale: 10000 });
+});
+
+test('adapter: subscribeBars subscribes to the streamer directly and drives real-time K-line ticks', async () => {
+    const target = new EventTarget();
+    const prevWindow = globalThis.window;
+    const prevCustomEvent = globalThis.CustomEvent;
+    const prevFetch = globalThis.fetch;
+
+    const commands = [];
+    globalThis.window = {
+        addEventListener: target.addEventListener.bind(target),
+        removeEventListener: target.removeEventListener.bind(target),
+        dispatchEvent: target.dispatchEvent.bind(target),
+    };
+    globalThis.CustomEvent ??= class extends Event {
+        constructor(name, init) {
+            super(name);
+            this.detail = init?.detail;
+        }
+    };
+    globalThis.fetch = async (url, init) => {
+        if (String(url).endsWith('/command')) {
+            commands.push(JSON.parse(init.body));
+            return new Response(JSON.stringify({ status: 'command_sent' }), { status: 200 });
+        }
+        if (String(url).includes('/marketdata/v1/quotes')) {
+            return new Response(JSON.stringify({
+                MSFT: {
+                    assetMainType: 'EQUITY',
+                    realtime: true,
+                    quote: { lastPrice: 420.5, askPrice: 420.55, bidPrice: 420.45, totalVolume: 1000 },
+                    reference: { description: 'Microsoft', exchangeName: 'NASDAQ', exchange: 'Q' },
+                },
+            }), { status: 200 });
+        }
+        throw new Error(`unexpected fetch ${url}`);
+    };
+
+    try {
+        const adapter = new TradingAdapter('', { devMode: true });
+
+        // onReady fires without the legacy 3s artificial delay
+        const t0 = Date.now();
+        await new Promise((resolve) => adapter.onReady(resolve));
+        assert.ok(Date.now() - t0 < 200, 'onReady resolves immediately');
+
+        // subscribeBars alone (without subscribeQuotes) triggers /command ADD and emits live bars
+        const bars = [];
+        adapter.subscribeBars({ name: 'SPY', subsession_id: 'extended' }, '1', (bar) => bars.push(bar), 'SPY_#_extended_#_1');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal(commands.length, 1);
+        assert.equal(commands[0].command, 'ADD');
+        assert.equal(commands[0].parameters.keys, 'SPY');
+
+        const baseTs = Date.parse('2026-12-07T15:00:10Z');
+        globalThis.window.dispatchEvent(new globalThis.CustomEvent('sse-message', {
+            detail: {
+                data: [{
+                    service: 'LEVELONE_EQUITIES',
+                    timestamp: baseTs,
+                    content: [{ key: 'SPY', 3: 605.25, 8: 100_000 }],
+                }],
+            },
+        }));
+        globalThis.window.dispatchEvent(new globalThis.CustomEvent('sse-message', {
+            detail: {
+                data: [{
+                    service: 'LEVELONE_EQUITIES',
+                    timestamp: baseTs + 5_000,
+                    content: [{ key: 'SPY', 3: 605.80, 8: 100_350 }],
+                }],
+            },
+        }));
+
+        assert.equal(bars.length, 2);
+        assert.equal(bars[0].open, 605.25);
+        assert.equal(bars[1].open, 605.25);
+        assert.equal(bars[1].high, 605.80);
+        assert.equal(bars[1].close, 605.80);
+        assert.equal(bars[1].volume, 350);
+
+        // getQuotes fetches missing watchlist quotes over REST instead of returning {}
+        const quotes = await new Promise((resolve, reject) => adapter.getQuotes(['MSFT'], resolve, reject));
+        assert.equal(quotes[0].s, 'ok');
+        assert.equal(quotes[0].v.lp, 420.5);
+    } finally {
+        globalThis.window = prevWindow;
+        globalThis.CustomEvent = prevCustomEvent;
+        globalThis.fetch = prevFetch;
+    }
 });

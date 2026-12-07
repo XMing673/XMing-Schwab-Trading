@@ -1,5 +1,5 @@
 import { decoder, encoder } from "./util.ts";
-import { SubscriptionRegistry, parseCommand, type StreamCommand } from "./subscriptions.ts";
+import { QuoteSnapshotCache, SubscriptionRegistry, parseCommands, splitList, type StreamCommand } from "./subscriptions.ts";
 
 export interface StreamerInfo {
   streamerSocketUrl: string;
@@ -26,6 +26,8 @@ export interface StreamerDeps {
   wantsBackground(): boolean;
   /** Receives every upstream message that mentions ACCT_ACTIVITY, already parsed. */
   onActivity(message: unknown): void;
+  /** Clears any persisted streamerInfo cache when upstream rejects a login. */
+  forgetStreamerInfo?(): void;
   wsUrlOverride?: string;
 }
 
@@ -70,6 +72,7 @@ export class Streamer {
   private readonly deps: StreamerDeps;
   private readonly clients = new Set<Client>();
   private readonly registry = new SubscriptionRegistry();
+  private readonly quotes = new QuoteSnapshotCache();
   private ws: WebSocket | null = null;
   private phase: Phase = "idle";
   private info: StreamerInfo | null = null;
@@ -113,24 +116,40 @@ export class Streamer {
     this.write(client, sseEvent(JSON.stringify({ status: "sse_connected" })));
     if (this.phase === "ready") {
       this.write(client, sseEvent(JSON.stringify({ status: "schwab_ws_connected_and_logged_in" })));
+      const snapshot = this.quotes.snapshotPayload();
+      if (snapshot) this.write(client, sseEvent(JSON.stringify(snapshot)));
     } else {
       void this.connect();
     }
     return new Response(stream, { headers: SSE_HEADERS });
   }
 
-  /** Handles a subscription command from the browser. */
+  /** Handles one or a batch of subscription commands from the browser. */
   command(input: unknown): { status: number; body: Record<string, unknown> } {
-    const cmd = parseCommand(input);
-    if ("error" in cmd) return { status: 400, body: { error: cmd.error } };
-    if (cmd.service === "ADMIN") return { status: 403, body: { error: "ADMIN commands are managed by the gateway" } };
+    const cmds = parseCommands(input);
+    if ("error" in cmds) return { status: 400, body: { error: cmds.error } };
+    if (cmds.some((cmd) => cmd.service === "ADMIN")) {
+      return { status: 403, body: { error: "ADMIN commands are managed by the gateway" } };
+    }
 
-    const tracked = this.registry.apply(cmd);
+    let anyTracked = false;
+    for (const cmd of cmds) {
+      if (this.registry.apply(cmd)) anyTracked = true;
+      this.quotes.applyCommand(cmd);
+    }
     if (this.phase === "ready" && this.ws) {
-      this.sendRequest(this.ws, cmd);
+      this.sendRequests(this.ws, cmds);
+      if (this.clients.size > 0) {
+        for (const cmd of cmds) {
+          if ((cmd.command === "ADD" || cmd.command === "SUBS") && cmd.service.startsWith("LEVELONE_")) {
+            const snap = this.quotes.snapshotPayload(cmd.service, splitList(cmd.parameters.keys));
+            if (snap) this.broadcast(sseEvent(JSON.stringify(snap)));
+          }
+        }
+      }
       return { status: 200, body: { status: "command_sent" } };
     }
-    if (!tracked) {
+    if (!anyTracked) {
       return { status: 503, body: { error: "Schwab WebSocket is not logged in yet, please wait" } };
     }
     // Subscriptions are remembered and sent as soon as the login completes.
@@ -161,6 +180,7 @@ export class Streamer {
     this.phase = "idle";
     this.retries = 0;
     this.registry.clear();
+    this.quotes.clear();
     if (ws) {
       try {
         ws.close(1000, "idle");
@@ -255,11 +275,15 @@ export class Streamer {
         return;
       }
       if (text.startsWith('{"notify"')) return; // heartbeat
-      if (text.includes(ACCOUNT_SERVICE)) {
+      const hasActivity = text.includes(ACCOUNT_SERVICE);
+      const hasLevelOne = text.includes('"LEVELONE_');
+      if (hasActivity || hasLevelOne) {
         try {
-          this.deps.onActivity(JSON.parse(text));
+          const parsed: unknown = JSON.parse(text);
+          if (hasLevelOne) this.quotes.ingest(parsed);
+          if (hasActivity) this.deps.onActivity(parsed);
         } catch (error) {
-          console.warn("streamer: activity handler failed:", error instanceof Error ? error.message : String(error));
+          console.warn("streamer: upstream message parse failed:", error instanceof Error ? error.message : String(error));
         }
       }
       if (this.clients.size > 0) this.broadcast(sseEvent(text));
@@ -296,24 +320,23 @@ export class Streamer {
         parameters: { keys: "Account Activity", fields: "0,1,2,3" },
       });
     }
-    for (const cmd of this.registry.snapshot()) this.sendRequest(ws, cmd);
+    this.sendRequests(ws, this.registry.snapshot());
     this.broadcastStatus("schwab_ws_connected_and_logged_in");
   }
 
-  private sendRequest(ws: WebSocket, cmd: StreamCommand): void {
+  private sendRequests(ws: WebSocket, cmds: StreamCommand[]): void {
+    if (cmds.length === 0) return;
     try {
       ws.send(
         JSON.stringify({
-          requests: [
-            {
-              service: cmd.service,
-              command: cmd.command,
-              requestid: String(this.requestId++),
-              SchwabClientCustomerId: this.info?.schwabClientCustomerId ?? "",
-              SchwabClientCorrelId: this.info?.schwabClientCorrelId ?? "",
-              parameters: cmd.parameters,
-            },
-          ],
+          requests: cmds.map((cmd) => ({
+            service: cmd.service,
+            command: cmd.command,
+            requestid: String(this.requestId++),
+            SchwabClientCustomerId: this.info?.schwabClientCustomerId ?? "",
+            SchwabClientCorrelId: this.info?.schwabClientCorrelId ?? "",
+            parameters: cmd.parameters,
+          })),
         }),
       );
     } catch {
@@ -326,8 +349,12 @@ export class Streamer {
     const wasReady = this.phase === "ready";
     this.ws = null;
     this.phase = "idle";
+    this.quotes.clear();
     this.clearTimer("loginTimer");
-    if (forgetInfo) this.info = null;
+    if (forgetInfo) {
+      this.info = null;
+      this.deps.forgetStreamerInfo?.();
+    }
     try {
       ws.close(1000, "reconnect");
     } catch {
@@ -381,14 +408,17 @@ export class Streamer {
 
   /** Nobody is watching quotes any more; keep only account activity flowing. */
   private releaseMarketData(): void {
+    const unsubs: StreamCommand[] = [];
     for (const service of this.registry.serviceNames()) {
       if (service === ACCOUNT_SERVICE) continue;
       const cmd: StreamCommand = { service, command: "UNSUBS", parameters: {} };
       const keys = this.registry.snapshot().find((s) => s.service === service)?.parameters.keys;
       if (typeof keys === "string") cmd.parameters = { keys };
-      if (this.phase === "ready" && this.ws) this.sendRequest(this.ws, cmd);
+      unsubs.push(cmd);
       this.registry.remove(service);
+      this.quotes.removeService(service);
     }
+    if (this.phase === "ready" && this.ws && unsubs.length > 0) this.sendRequests(this.ws, unsubs);
   }
 
   private broadcastStatus(status: string): void {

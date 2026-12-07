@@ -26,6 +26,23 @@ export function parseCommand(input: unknown): StreamCommand | { error: string } 
   return { service, command, parameters };
 }
 
+/** Accepts either one command object or `{ requests: [...] }` so multiple services can be updated in one round-trip. */
+export function parseCommands(input: unknown): StreamCommand[] | { error: string } {
+  if (input !== null && typeof input === "object" && !Array.isArray(input) && Array.isArray((input as Record<string, unknown>).requests)) {
+    const list = (input as { requests: unknown[] }).requests;
+    if (list.length === 0) return { error: "Field 'requests' cannot be empty" };
+    const out: StreamCommand[] = [];
+    for (const item of list) {
+      const parsed = parseCommand(item);
+      if ("error" in parsed) return parsed;
+      out.push(parsed);
+    }
+    return out;
+  }
+  const single = parseCommand(input);
+  return "error" in single ? single : [single];
+}
+
 /** Splits "a, b ,a" into ["a", "b"]. Inner spaces are kept: option symbols contain them. */
 export function splitList(raw: unknown): string[] {
   if (typeof raw !== "string") return [];
@@ -111,5 +128,87 @@ export class SubscriptionRegistry {
     let total = 0;
     for (const { keys } of this.services.values()) total += keys.size;
     return total;
+  }
+}
+
+/**
+ * Keeps the latest merged LEVELONE_* fields per symbol in memory so newly opened or
+ * refreshed tabs receive a current quote immediately without waiting for the next trade.
+ */
+export class QuoteSnapshotCache {
+  private readonly services = new Map<string, Map<string, { timestamp: number; fields: Record<string, unknown> }>>();
+
+  ingest(message: unknown): void {
+    if (message === null || typeof message !== "object") return;
+    const data = (message as { data?: unknown }).data;
+    if (!Array.isArray(data)) return;
+    for (const item of data) {
+      if (item === null || typeof item !== "object") continue;
+      const entry = item as { service?: unknown; timestamp?: unknown; content?: unknown };
+      if (typeof entry.service !== "string" || !entry.service.startsWith("LEVELONE_") || !Array.isArray(entry.content)) continue;
+      const ts = typeof entry.timestamp === "number" ? entry.timestamp : Date.now();
+      let byKey = this.services.get(entry.service);
+      if (!byKey) {
+        byKey = new Map();
+        this.services.set(entry.service, byKey);
+      }
+      for (const raw of entry.content) {
+        if (raw === null || typeof raw !== "object") continue;
+        const content = raw as Record<string, unknown>;
+        const key = typeof content.key === "string" ? content.key : "";
+        if (!key) continue;
+        const prev = byKey.get(key);
+        const fields = prev ? { ...prev.fields, ...content } : { ...content };
+        byKey.set(key, { timestamp: ts, fields });
+      }
+    }
+  }
+
+  applyCommand(cmd: StreamCommand): void {
+    if (!cmd.service.startsWith("LEVELONE_")) return;
+    const byKey = this.services.get(cmd.service);
+    if (!byKey) return;
+    const keys = splitList(cmd.parameters.keys);
+    if (cmd.command === "SUBS") {
+      const keep = new Set(keys);
+      for (const existingKey of byKey.keys()) {
+        if (!keep.has(existingKey)) byKey.delete(existingKey);
+      }
+      if (byKey.size === 0) this.services.delete(cmd.service);
+    } else if (cmd.command === "UNSUBS") {
+      if (keys.length === 0) {
+        this.services.delete(cmd.service);
+        return;
+      }
+      for (const key of keys) byKey.delete(key);
+      if (byKey.size === 0) this.services.delete(cmd.service);
+    }
+  }
+
+  removeService(service: string): void {
+    this.services.delete(service);
+  }
+
+  clear(): void {
+    this.services.clear();
+  }
+
+  snapshotPayload(filterService?: string, filterKeys?: string[]): { data: Array<Record<string, unknown>> } | null {
+    const data: Array<Record<string, unknown>> = [];
+    const wantedKeys = filterKeys && filterKeys.length > 0 ? new Set(filterKeys) : null;
+    for (const [service, byKey] of this.services) {
+      if (filterService && service !== filterService) continue;
+      let latestTs = 0;
+      const content: Array<Record<string, unknown>> = [];
+      for (const [key, entry] of byKey) {
+        if (wantedKeys && !wantedKeys.has(key)) continue;
+        if (entry.timestamp > latestTs) latestTs = entry.timestamp;
+        content.push(entry.fields);
+      }
+      if (content.length > 0) {
+        data.push({ service, timestamp: latestTs || Date.now(), command: "SUBS", content });
+      }
+    }
+    return data.length > 0 ? { data } : null;
   }
 }

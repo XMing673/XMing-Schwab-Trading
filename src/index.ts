@@ -1,4 +1,4 @@
-import { isReadOnly, type Env } from "./env.ts";
+import { isDev, isReadOnly, type Env } from "./env.ts";
 import { json } from "./util.ts";
 import {
   MIN_MCP_TOKEN_LENGTH, bearerMatches, clearSessionCookie, configProblem, createSessionCookie,
@@ -118,10 +118,11 @@ async function serveLibrary(request: Request, env: Env, url: URL): Promise<Respo
   const headers = new Headers({ Accept: request.headers.get("Accept") ?? "*/*" });
   const conditional = request.headers.get("If-None-Match");
   if (conditional) headers.set("If-None-Match", conditional);
+  const isHashed = HASHED_FILE.test(url.pathname);
   const upstream = await fetch(target, {
     method: request.method,
     headers,
-    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 86_400, "300-599": 0 } },
+    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": isHashed ? 86_400 * 30 : 86_400, "300-599": 0 } },
   });
 
   const out = new Headers();
@@ -130,7 +131,7 @@ async function serveLibrary(request: Request, env: Env, url: URL): Promise<Respo
     if (value) out.set(name, value);
   }
   if (upstream.ok || upstream.status === 304) {
-    out.set("Cache-Control", HASHED_FILE.test(url.pathname) ? "private, max-age=31536000, immutable" : "private, max-age=3600");
+    out.set("Cache-Control", isHashed ? "private, max-age=31536000, immutable" : "private, max-age=3600");
   } else {
     out.set("Cache-Control", "no-store");
   }
@@ -216,7 +217,7 @@ async function route(request: Request, env: Env, url: URL, secure: boolean): Pro
       return json({ ok: true });
     case "/api/status":
       if (!isRead) return json({ error: "Method not allowed" }, 405);
-      return json({ gateway: "schwab-terminal", onlyRead: isReadOnly(env), ...(await stub.status()) });
+      return json({ gateway: "schwab-terminal", onlyRead: isReadOnly(env), dev: isDev(env), ...(await stub.status()) });
     case "/stream":
     case "/command":
       return stub.fetch(request);

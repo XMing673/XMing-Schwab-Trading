@@ -6,12 +6,16 @@
     --chrome: #0f0f0f;
     --bg: #131722;
     --surface: #1e222d;
-    --border: #363a45;
+    --surface-hover: #2a2e39;
+    --border: #2e323d;
     --text: #d1d4dc;
     --muted: #868c99;
     --accent: #2962ff;
+    --accent-hover: #1e53e5;
+    --live: #26a69a;
     --warn: #f7a600;
     --danger: #f23645;
+    --shadow: 0 16px 40px rgb(0 0 0 / 0.45);
 }
 
 :root[data-theme="light"] {
@@ -19,9 +23,11 @@
     --chrome: #ffffff;
     --bg: #ffffff;
     --surface: #f0f3fa;
-    --border: #d1d4dc;
+    --surface-hover: #e3e8f4;
+    --border: #d6d9e0;
     --text: #131722;
     --muted: #6a6d78;
+    --shadow: 0 12px 32px rgb(19 23 34 / 0.14);
 }
 
 html,
@@ -30,8 +36,9 @@ body {
     margin: 0;
     background: var(--chrome);
     color: var(--text);
-    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     -webkit-text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
 }
 
 /* The page itself never scrolls or rubber-bands; only the chart moves. */
@@ -82,6 +89,7 @@ body::before {
     align-items: center;
     justify-content: center;
     font-size: 0.9rem;
+    letter-spacing: 0.01em;
     color: var(--muted);
 }
 
@@ -99,36 +107,52 @@ body.phone #tv_chart_container {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 0.5rem 0 0.9rem;
+    padding: 0 0.55rem 0 0.9rem;
     font-size: 0.8rem;
     color: var(--muted);
+    background: var(--chrome);
     border-top: 1px solid var(--border);
 }
 
-#conn {
+#conn,
+.status-line {
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
 }
 
-#conn i {
+#conn i,
+.dot {
     width: 0.5rem;
     height: 0.5rem;
+    flex-shrink: 0;
     border-radius: 50%;
     background: var(--warn);
 }
 
-#conn[data-state="live"] i {
-    background: #26a69a;
+@keyframes pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
 }
 
-#conn[data-state="offline"] i {
+#conn[data-state="connecting"] i,
+.dot[data-state="connecting"] {
+    animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+#conn[data-state="live"] i,
+.dot[data-state="live"] {
+    background: var(--live);
+}
+
+#conn[data-state="offline"] i,
+.dot[data-state="offline"] {
     background: var(--danger);
 }
 
 .button.small {
-    min-height: 2rem;
-    padding: 0 0.8rem;
+    min-height: 1.9rem;
+    padding: 0 0.75rem;
     font-size: 0.8rem;
 }
 
@@ -143,20 +167,31 @@ body.phone #tv_chart_container {
     align-items: center;
     justify-content: center;
     padding: calc(1.5rem + env(safe-area-inset-top)) 1.5rem calc(1.5rem + env(safe-area-inset-bottom));
+    background: var(--bg);
 }
 
 .card {
+    box-sizing: border-box;
     width: min(24rem, 100%);
+}
+
+.card.surface {
+    padding: 1.4rem 1.5rem;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
 }
 
 .card h1 {
     margin: 0 0 0.5rem;
-    font-size: 1.2rem;
+    font-size: 1.15rem;
     font-weight: 600;
 }
 
 .card p {
     margin: 0 0 1.25rem;
+    font-size: 0.92rem;
     color: var(--muted);
     overflow-wrap: anywhere;
 }
@@ -166,13 +201,10 @@ body.phone #tv_chart_container {
     position: absolute;
     top: 50%;
     left: 50%;
-    box-sizing: border-box;
     width: min(24rem, calc(100% - 2rem));
-    padding: 1.1rem 1.1rem 0.9rem;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    padding: 1.2rem 1.25rem 1rem;
     transform: translate(-50%, -50%);
+    z-index: 10;
 }
 
 #slow .actions {
@@ -183,7 +215,7 @@ body.phone #tv_chart_container {
 /* Meant to be read out or copied, so it stays selectable. */
 .diag {
     margin: 0.8rem 0 0;
-    font: 0.72rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font: 0.72rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     color: var(--muted);
     overflow-wrap: anywhere;
     white-space: pre-line;
@@ -196,23 +228,38 @@ body.phone #tv_chart_container {
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    min-height: 2.5rem;
+    min-height: 2.4rem;
     padding: 0 0.9rem;
     font: inherit;
+    font-size: 0.9rem;
     font-weight: 500;
     color: var(--text);
     text-decoration: none;
     white-space: nowrap;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 7px;
     cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.button:hover:not(:disabled) {
+    background: var(--surface-hover);
+}
+
+.button:active:not(:disabled) {
+    transform: translateY(0.5px);
 }
 
 .button.primary {
     color: #fff;
     background: var(--accent);
     border-color: var(--accent);
+}
+
+.button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
 }
 
 .button.danger {
@@ -222,6 +269,12 @@ body.phone #tv_chart_container {
 .button.wide {
     width: 100%;
     margin-top: 0.6rem;
+}
+
+.button-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6rem;
 }
 
 .button:disabled {
@@ -242,19 +295,21 @@ dialog#menu {
     color: var(--text);
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 12px;
+    box-shadow: var(--shadow);
     overflow-y: auto;
 }
 
 dialog#menu::backdrop {
     background: rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(2px);
 }
 
 dialog#menu header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.75rem 0.75rem 0.75rem 1rem;
+    padding: 0.75rem 0.75rem 0.75rem 1.05rem;
     border-bottom: 1px solid var(--border);
 }
 
@@ -267,17 +322,23 @@ dialog#menu h2 {
 .icon {
     width: 2.25rem;
     height: 2.25rem;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
     line-height: 1;
     color: var(--muted);
     background: none;
     border: 0;
     border-radius: 6px;
     cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.icon:hover {
+    color: var(--text);
+    background: var(--surface);
 }
 
 dialog#menu section {
-    padding: 0.9rem 1rem;
+    padding: 0.9rem 1.05rem;
     border-bottom: 1px solid var(--border);
 }
 
@@ -297,15 +358,16 @@ dialog#menu form {
 }
 
 .row + .row {
-    margin-top: 0.9rem;
+    margin-top: 0.85rem;
 }
 
 .label {
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     color: var(--muted);
 }
 
 .value {
+    font-size: 0.92rem;
     font-variant-numeric: tabular-nums;
 }
 
@@ -315,12 +377,13 @@ dialog#menu form {
 
 .hint {
     margin: 0.6rem 0 0;
-    font-size: 0.85rem;
+    font-size: 0.83rem;
+    line-height: 1.45;
     color: var(--muted);
 }
 
 dialog#menu details {
-    padding: 0.7rem 1rem 0.9rem;
+    padding: 0.7rem 1.05rem 0.9rem;
     border-top: 1px solid var(--border);
 }
 
@@ -328,4 +391,5 @@ dialog#menu summary {
     font-size: 0.8rem;
     color: var(--muted);
     cursor: pointer;
+    user-select: none;
 }

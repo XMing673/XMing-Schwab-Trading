@@ -8,15 +8,20 @@ const $ = (id) => document.getElementById(id);
 
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const isPhone = window.matchMedia('(max-width: 767px)').matches;
+const phoneQuery = window.matchMedia('(max-width: 767px)');
+let isPhone = phoneQuery.matches;
 
-const STREAM_STALE_MS = 60_000;
+const STREAM_STALE_MS = 45_000;
 const EXPIRY_WARNING_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_WATCHLIST = ['SPY', 'QQQ', 'NVDA', 'AAPL', 'MSFT', 'TSLA', 'AMZN', 'META'];
 
 let adapter = null;
 let status = null;
+let terminalActive = false;
+let headerStatusDot = null;
+let headerStatusLabel = null;
 
-// ---- Theme ------------------------------------------------------------------------------
+// ---- Theme & Responsive Chrome ------------------------------------------------------------
 
 function currentTheme() {
     return localStorage.getItem('theme') === 'light' ? 'light' : 'dark';
@@ -34,20 +39,33 @@ function applyTheme(theme) {
 
 applyTheme(currentTheme());
 
+function syncPhoneChrome() {
+    isPhone = phoneQuery.matches;
+    if (!terminalActive) return;
+    document.body.classList.toggle('phone', isPhone);
+    $('bar').hidden = !isPhone;
+}
+
+phoneQuery.addEventListener('change', syncPhoneChrome);
+
 // ---- Gateway status -----------------------------------------------------------------------
 
 async function loadStatus() {
     const res = await fetch('/api/status', { cache: 'no-store' });
     if (res.status === 401) {
         location.href = '/auth/login';
-        return new Promise(() => { });
+        return new Promise(() => {});
     }
     if (!res.ok) throw new Error(`status ${res.status}`);
     status = await res.json();
+    adapter?.setDevMode(Boolean(status.dev));
     return status;
 }
 
 function showGate(title, text, action) {
+    terminalActive = false;
+    document.body.classList.remove('phone');
+    $('bar').hidden = true;
     $('tv_chart_container').hidden = true;
     $('gate-title').textContent = title;
     $('gate-text').textContent = text;
@@ -62,8 +80,6 @@ function showGate(title, text, action) {
 
 // ---- Diagnostics --------------------------------------------------------------------------
 
-// Phones and tablets have no console. These few lines say which browser is running and whether
-// the chart library's files got through, short enough to read back or copy.
 const diagnostics = { library: '', errors: [] };
 let chartIsReady = false;
 
@@ -91,8 +107,6 @@ function chartFrame() {
     return document.querySelector('#tv_chart_container iframe');
 }
 
-// Top / right / bottom / left space the system keeps for the status bar, the home indicator and
-// the notch, in CSS pixels. Non-zero only in a home-screen app or on a notched phone.
 function safeAreaInsets() {
     const probe = document.createElement('div');
     probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;'
@@ -116,10 +130,11 @@ function diagnosticsText() {
             frameState = `blocked (${err.name})`;
         }
     }
+    const subs = adapter?.subscribedSymbolCount ?? 0;
     const lines = [
         `${engineName()} | ${standalone ? 'home screen' : 'browser tab'}`,
         `window ${innerWidth}x${innerHeight} | screen ${screen.width}x${screen.height} | insets ${safeAreaInsets()}`,
-        `chart: ${chartIsReady ? 'ready' : window.tv ? 'loading' : 'not started'} | stream: ${$('conn').dataset.state}`,
+        `chart: ${chartIsReady ? 'ready' : window.tv ? 'loading' : 'not started'} | stream: ${$('conn').dataset.state} (${subs} symbols)`,
         `frame: ${frameState}`,
     ];
     if (diagnostics.library) lines.push(`library: ${diagnostics.library}`);
@@ -127,9 +142,6 @@ function diagnosticsText() {
     return lines.join('\n');
 }
 
-// Re-requests, from inside the chart frame, the first script that frame asked for. This is the
-// request that matters: a frame whose requests do not carry the sign-in gets 401 here even
-// while this page itself is signed in. Returns the HTTP status, or 0 for a network failure.
 async function probeLibrary() {
     let from = window;
     let url = '/charting_library/charting_library.esm.js';
@@ -157,7 +169,6 @@ async function probeLibrary() {
 const CHART_SLOW_MS = 20_000;
 let chartWatchdog = null;
 
-// If the chart is still not up after a while, say so instead of leaving a blank screen.
 function watchChartLoad() {
     clearTimeout(chartWatchdog);
     chartWatchdog = setTimeout(async () => {
@@ -210,9 +221,45 @@ const CONNECTION_TEXT = {
     offline: () => t('连接中断，正在重连…', 'Connection lost, retrying…'),
 };
 
+const HEADER_BADGE_TEXT = {
+    connecting: () => t('连接中 · 设置', 'Connecting · Settings'),
+    live: () => t('实时 · 设置', 'Live · Settings'),
+    offline: () => t('重连中 · 设置', 'Offline · Settings'),
+};
+
+const DOT_COLORS = {
+    connecting: '#f7a600',
+    live: '#26a69a',
+    offline: '#f23645',
+};
+
+function updateStreamSummary() {
+    const state = $('conn').dataset.state || 'connecting';
+    const subs = adapter?.subscribedSymbolCount ?? 0;
+    const dot = $('menu-stream-dot');
+    if (dot) dot.dataset.state = state;
+    const streamVal = $('stream-value');
+    if (streamVal) {
+        const suffix = subs > 0 ? t(`（已订阅 ${subs} 个标的）`, ` (${subs} symbols)`) : '';
+        streamVal.textContent = `${CONNECTION_TEXT[state]()}${suffix}`;
+    }
+    if (headerStatusDot) headerStatusDot.style.background = DOT_COLORS[state] || DOT_COLORS.connecting;
+    if (headerStatusLabel) headerStatusLabel.textContent = HEADER_BADGE_TEXT[state]();
+}
+
 function setConnection(state) {
     $('conn').dataset.state = state;
     $('conn-text').textContent = CONNECTION_TEXT[state]();
+    updateStreamSummary();
+}
+
+window.addEventListener('subscriptions-changed', () => {
+    if ($('menu').open) updateStreamSummary();
+});
+
+function closeStream() {
+    source?.close();
+    source = null;
 }
 
 function openStream() {
@@ -220,7 +267,6 @@ function openStream() {
     lastStreamEvent = Date.now();
     source = new EventSource('/stream');
     source.onopen = () => {
-        // After the first connection, every reopen means the gateway may have lost our subscriptions.
         if (streamOpens++ > 0) adapter?.resubscribeAll();
     };
     source.onmessage = (e) => {
@@ -232,6 +278,7 @@ function openStream() {
             return;
         }
         if (data.status === 'schwab_auth_required') {
+            closeStream();
             showGate(
                 t('需要重新登录 Schwab', 'Schwab sign-in required'),
                 t('Schwab 的授权已失效（每 7 天需要重新登录一次）。', 'The Schwab authorization is no longer valid. It has to be renewed every 7 days.'),
@@ -245,8 +292,7 @@ function openStream() {
     };
     source.onerror = () => {
         setConnection('offline');
-        // The browser retries on its own unless the server answered with an error such as 401.
-        if (source.readyState === EventSource.CLOSED) loadStatus().catch(() => { });
+        if (source?.readyState === EventSource.CLOSED) loadStatus().catch(() => {});
     };
 }
 
@@ -255,12 +301,11 @@ function reviveStream() {
     if (!source || source.readyState === EventSource.CLOSED || stale) openStream();
 }
 
-// iOS suspends a home-screen app in the background; reconnect and reload the account on return.
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !adapter) return;
     reviveStream();
     adapter.refreshAccount();
-    loadStatus().then(() => $('menu').open && renderMenu()).catch(() => { });
+    loadStatus().then(() => $('menu').open && renderMenu()).catch(() => {});
 });
 window.addEventListener('pageshow', (e) => {
     if (e.persisted && adapter) reviveStream();
@@ -288,8 +333,6 @@ function sameKey(buffer, bytes) {
     return current.length === bytes.length && current.every((b, i) => b === bytes[i]);
 }
 
-// The push service is only asked once notifications have been allowed. Before that there is
-// nothing to find, and some WebKit builds fail badly on the lookup itself.
 async function currentSubscription() {
     if (!pushSupported || Notification.permission !== 'granted') return null;
     const registration = await navigator.serviceWorker.getRegistration();
@@ -308,7 +351,6 @@ async function post(path, body) {
 }
 
 async function enablePush() {
-    // Must be the first thing that happens after the tap, or iOS refuses to show the prompt.
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
         throw new Error(t('通知权限被拒绝，请到系统设置里为本应用开启通知。', 'Notifications are blocked. Allow them for this app in system settings.'));
@@ -339,6 +381,9 @@ function renderMenuStatus() {
     $('menu-title').textContent = t('设置', 'Settings');
     $('menu-close').setAttribute('aria-label', t('关闭', 'Close'));
 
+    $('stream-label').textContent = t('行情连接', 'Market stream');
+    updateStreamSummary();
+
     const remaining = authRemaining();
     $('auth-label').textContent = t('Schwab 授权', 'Schwab authorization');
     $('auth-value').textContent = describeRemaining(remaining);
@@ -348,7 +393,7 @@ function renderMenuStatus() {
     $('mode-label').textContent = t('交易模式', 'Trading');
     $('mode-value').textContent = status?.onlyRead
         ? t('只读（下单已禁用）', 'Read-only (orders disabled)')
-        : t('可下单', 'Orders enabled');
+        : t('实盘可下单', 'Orders enabled');
 
     $('diag-title').textContent = t('诊断信息', 'Diagnostics');
     $('diag-text').textContent = diagnosticsText();
@@ -356,8 +401,6 @@ function renderMenuStatus() {
 
 let pushRowRender = 0;
 
-// Fills in the notification row. Runs to completion without waiting unless notifications are
-// already allowed, and whatever the push service does, the rest of the panel is unaffected.
 async function renderPushRow() {
     const render = ++pushRowRender;
     $('push-label').textContent = t('成交通知', 'Fill notifications');
@@ -385,7 +428,7 @@ async function renderPushRow() {
         } catch (err) {
             console.warn('push state:', err);
         }
-        if (render !== pushRowRender) return; // a newer render has taken over
+        if (render !== pushRowRender) return;
     }
     $('push-value').textContent = subscribed ? t('已开启', 'On') : t('未开启', 'Off');
     toggle.hidden = false;
@@ -411,7 +454,7 @@ async function runMenuAction(button, action) {
         await loadStatus();
         await renderMenu();
     } catch (err) {
-        await renderMenu().catch(() => { });
+        await renderMenu().catch(() => {});
         hint.hidden = false;
         hint.textContent = err.message || String(err);
     } finally {
@@ -421,7 +464,7 @@ async function runMenuAction(button, action) {
 
 $('menu-close').addEventListener('click', () => $('menu').close());
 $('menu').addEventListener('click', (e) => {
-    if (e.target === $('menu')) $('menu').close(); // tap on the backdrop
+    if (e.target === $('menu')) $('menu').close();
 });
 $('push-toggle').addEventListener('click', (e) => {
     const button = e.currentTarget;
@@ -433,7 +476,12 @@ $('theme-toggle').addEventListener('click', () => {
     applyTheme(next);
     window.tv?.changeTheme(next);
 });
-$('theme-toggle').textContent = t('切换深色 / 浅色', 'Switch light / dark');
+$('theme-toggle').textContent = t('深色 / 浅色', 'Light / Dark');
+$('lang-toggle').textContent = zh ? 'English' : '中文界面';
+$('lang-toggle').addEventListener('click', () => {
+    localStorage.setItem('lang', zh ? 'en' : 'zh');
+    location.reload();
+});
 $('bar-menu').textContent = t('设置', 'Settings');
 $('bar-menu').addEventListener('click', openMenu);
 $('slow-retry').addEventListener('click', () => location.reload());
@@ -446,8 +494,6 @@ $('diag').addEventListener('toggle', async () => {
 });
 $('logout').textContent = t('退出登录', 'Sign out');
 
-// Signing out, renewing Schwab and the theme all live in this panel, so it opens before
-// anything asynchronous gets a chance to fail.
 function openMenu() {
     renderMenuStatus();
     const pushRow = renderPushRow();
@@ -477,17 +523,32 @@ const PHONE_DISABLED = ['open_account_manager', 'header_fullscreen_button'];
 // flag makes the library load charting_library/sameorigin.html instead. Measured in Safari 27.3.
 const IFRAME_FEATURES = ['iframe_loading_same_origin'];
 
-async function startTerminal() {
-    const { widget } = await import('/charting_library/charting_library.esm.js');
-    adapter = new TradingAdapter('');
-    if (isPhone) {
-        document.body.classList.add('phone');
-        $('bar').hidden = false;
+async function seedDefaultWatchlist(watchlistApi) {
+    if (!watchlistApi || localStorage.getItem('watchlist_seeded')) return;
+    try {
+        const activeId = watchlistApi.getActiveListId?.();
+        const current = activeId ? watchlistApi.getList?.(activeId) : null;
+        if (Array.isArray(current) && current.length === 0 && activeId) {
+            await watchlistApi.updateList(activeId, DEFAULT_WATCHLIST);
+        }
+        localStorage.setItem('watchlist_seeded', '1');
+    } catch {
+        // Watchlist API varies slightly across TradingView library versions; non-fatal.
     }
+}
+
+async function startTerminal(libraryPromise) {
+    terminalActive = true;
+    adapter = new TradingAdapter('', { devMode: Boolean(status?.dev) });
+    syncPhoneChrome();
     setConnection('connecting');
+    // Connect the SSE stream immediately while the charting library finishes loading, so the
+    // upstream Schwab WebSocket handshake overlaps with script download and iframe startup.
     openStream();
     $('tv_chart_container').dataset.note = t('正在加载图表…', 'Loading the chart…');
     watchChartLoad();
+
+    const { widget } = await libraryPromise;
 
     window.tv = new widget({
         library_path: '/charting_library/',
@@ -496,28 +557,46 @@ async function startTerminal() {
         theme: currentTheme(),
         loading_screen: { backgroundColor: CHROME[currentTheme()] },
         symbol: 'SPY',
-        interval: 'D',
-        symbol_search_request_delay: 1000,
+        // Default to 1-minute K-lines on a fresh deployment so real-time ticks visibly animate right away.
+        interval: '1',
+        symbol_search_request_delay: 250,
         debug: false,
         debug_broker: false,
-        // The container, not the widget, decides the size, so the safe-area insets are respected.
         fullscreen: false,
         autosize: true,
         workers: true,
 
         disabled_features: ['show_symbol_logos', 'dom_widget', 'chart_template_storage', ...(isPhone ? PHONE_DISABLED : [])],
-        enabled_features: [...IFRAME_FEATURES, ...(isPhone ? PHONE_ENABLED : []), 'header_saveload', 'study_templates', 'drawing_templates', 'saveload_separate_drawings_storage', 'move_logo_to_main_pane', 'chart_style_hilo', 'chart_style_hilo_last_price', 'prefer_quote_short_name', 'display_legend_on_all_charts', 'display_data_mode', 'hide_price_scale_global_last_bar_value', 'pre_post_market_sessions', 'show_average_close_price_line_and_label', 'chart_drag_export', 'pre_post_market_price_line', 'legend_last_day_change', 'no_min_chart_width', 'low_density_bars', 'show_buy_sell_buttons_on_unsupported_resolution'],
+        enabled_features: [
+            ...IFRAME_FEATURES,
+            ...(isPhone ? PHONE_ENABLED : []),
+            'header_saveload',
+            'study_templates',
+            'drawing_templates',
+            'saveload_separate_drawings_storage',
+            'move_logo_to_main_pane',
+            'chart_style_hilo',
+            'chart_style_hilo_last_price',
+            'prefer_quote_short_name',
+            'display_legend_on_all_charts',
+            'display_data_mode',
+            'pre_post_market_sessions',
+            'chart_drag_export',
+            'pre_post_market_price_line',
+            'legend_last_day_change',
+            'no_min_chart_width',
+            'show_buy_sell_buttons_on_unsupported_resolution',
+        ],
 
-        auto_save_delay: 30,
+        auto_save_delay: 15,
         load_last_chart: true,
-        // Layouts, templates and drawings are stored by this deployment, not by a third party.
         charts_storage_url: `${location.origin}/storage`,
         charts_storage_api_version: '1.1',
         client_id: 'schwab-terminal',
         user_id: 'owner',
 
         datafeed: adapter,
-        widgetbar: { watchlist: true, datawindow: true, details: true, news: false },
+        widgetbar: { watchlist: true, datawindow: true, details: true, news: false, default_symbols: DEFAULT_WATCHLIST },
         broker_factory: (host) => adapter.broker(host),
         broker_config: {
             configFlags: {
@@ -533,20 +612,32 @@ async function startTerminal() {
 
     window.tv.headerReady().then(async () => {
         const button = window.tv.createButton({ align: 'right' });
-        button.textContent = t('设置', 'Settings');
-        button.setAttribute('title', t('授权、通知、主题', 'Authorization, notifications, theme'));
-        button.style.cursor = 'pointer';
+        button.setAttribute('title', t('实时状态、授权、通知与主题设置', 'Stream status, authorization, notifications & theme'));
+        button.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:0 10px;cursor:pointer;user-select:none;font-weight:500;';
+
+        const dot = document.createElement('span');
+        dot.style.cssText = `width:7px;height:7px;border-radius:50%;flex-shrink:0;background:${DOT_COLORS[$('conn').dataset.state] || DOT_COLORS.connecting};`;
+        const label = document.createElement('span');
+        headerStatusDot = dot;
+        headerStatusLabel = label;
+        button.append(dot, label);
+        updateStreamSummary();
         button.addEventListener('click', openMenu);
+
         window.watchlistApi = await window.tv.watchList();
+        await seedDefaultWatchlist(window.watchlistApi);
     });
 
     window.tv.chartReady().then(() => {
         chartLoaded();
+        const activeChart = window.tv.activeChart();
+        loadOptionExpirations(activeChart.symbol());
+
         window.tv.subscribe('activeChartChanged', (chartIndex) => {
             loadOptionExpirations(window.tv.chart(chartIndex).symbol());
         });
-        window.tv.activeChart().onSymbolChanged().subscribe(null, (symbolInfo) => {
-            loadOptionExpirations(symbolInfo.name);
+        activeChart.onSymbolChanged().subscribe(null, (symbolInfo) => {
+            loadOptionExpirations(symbolInfo.ticker || symbolInfo.name);
         });
         window.tv.subscribe('onAutoSaveNeeded', () => {
             setTimeout(() => window.tv.saveChartToServer(), 0);
@@ -561,11 +652,12 @@ let optionsDropdown = null;
 let optionsRequest = 0;
 const expirationCache = new Map();
 
-async function loadOptionExpirations(symbol) {
+async function loadOptionExpirations(rawSymbol) {
+    const symbol = String(rawSymbol || '').split(':').pop().trim().toUpperCase();
     const request = ++optionsRequest;
     optionsDropdown?.remove();
     optionsDropdown = null;
-    if (!/^[A-Za-z]+$/.test(symbol)) return;
+    if (!/^[A-Z]+$/.test(symbol)) return;
 
     try {
         let data = expirationCache.get(symbol);
@@ -577,16 +669,24 @@ async function loadOptionExpirations(symbol) {
             expirationCache.set(symbol, data);
         }
 
-        const dates = data.expirationList.map((item) => {
+        const items = data.expirationList.map((item) => {
             const weekly = item.expirationType && item.expirationType.toUpperCase() === 'W';
-            return `${item.expirationDate} - Days ${item.daysToExpiration} ${weekly ? ` (${item.expirationType})` : ''}`;
+            const tag = weekly ? (zh ? ' · 周' : ' · W') : '';
+            const label = zh
+                ? `${item.expirationDate} · ${item.daysToExpiration}天${tag}`
+                : `${item.expirationDate} · ${item.daysToExpiration}d${tag}`;
+            return {
+                title: label,
+                onSelect: () => optionsToWatchlist(item.expirationDate, symbol),
+            };
         });
+
         const dropdown = await window.tv.createDropdown({
-            title: `${symbol} (OPTIONS)`,
+            title: t(`${symbol} 期权链`, `${symbol} Options`),
+            tooltip: t('选择到期日并将期权链载入右侧自选列表', 'Load option chain for an expiration into Watchlist'),
             align: 'left',
-            items: dates.map((date) => ({ title: date, onSelect: () => optionsToWatchlist(date, symbol) })),
+            items,
         });
-        // A newer symbol change may have finished first; keep only the latest dropdown.
         if (request !== optionsRequest) {
             dropdown.remove();
             return;
@@ -597,11 +697,10 @@ async function loadOptionExpirations(symbol) {
     }
 }
 
-async function optionsToWatchlist(dateString, symbol) {
+async function optionsToWatchlist(targetDate, symbol) {
+    if (!targetDate || !window.watchlistApi) return;
+    optionsDropdown?.applyOptions?.({ title: t(`${symbol} 加载中…`, `${symbol} Loading…`) });
     try {
-        const targetDate = dateString.match(/\d{4}-\d{2}-\d{2}/)?.[0];
-        if (!targetDate) return;
-
         const params = new URLSearchParams({
             symbol,
             contractType: 'ALL',
@@ -624,20 +723,31 @@ async function optionsToWatchlist(dateString, symbol) {
         const list = ['###CALL', ...extract(data?.callExpDateMap), '###PUT', ...extract(data?.putExpDateMap)];
 
         const LIST_ID = 'OPTION_WATCHLIST';
+        const listTitle = `${symbol} ${targetDate}`;
         const rawLists = await window.watchlistApi.getAllLists();
         const allLists = Array.isArray(rawLists) ? rawLists : Object.values(rawLists ?? {});
         const exists = allLists.some((item) => (typeof item === 'string' ? item : item.id) === LIST_ID);
-        if (exists) await window.watchlistApi.updateList(LIST_ID, list);
-        else await window.watchlistApi.createList('OPTIONS', list, LIST_ID);
+        if (exists) {
+            await window.watchlistApi.updateList(LIST_ID, list);
+            await window.watchlistApi.renameList?.(LIST_ID, listTitle);
+        } else {
+            await window.watchlistApi.createList(listTitle, list, LIST_ID);
+        }
         await window.watchlistApi.setActiveList(LIST_ID);
     } catch (error) {
         console.error('option_to_watchlist error:', error);
+    } finally {
+        optionsDropdown?.applyOptions?.({ title: t(`${symbol} 期权链`, `${symbol} Options`) });
     }
 }
 
-// ---- Start --------------------------------------------------------------------------------
+// ---- Start (parallel status + library fetch) ----------------------------------------------
 
 try {
+    // Kick off the charting library module download in parallel with /api/status instead of waiting in series.
+    const libraryPromise = import('/charting_library/charting_library.esm.js');
+    libraryPromise.catch(() => {}); // handled if startTerminal awaits it
+
     await loadStatus();
     if (!status.schwab.authenticated) {
         showGate(
@@ -647,7 +757,7 @@ try {
             { label: t('登录 Schwab', 'Sign in to Schwab'), href: '/oauth/login' },
         );
     } else {
-        await startTerminal();
+        await startTerminal(libraryPromise);
     }
 } catch (error) {
     console.error(error);

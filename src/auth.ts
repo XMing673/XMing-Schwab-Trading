@@ -124,18 +124,23 @@ export function loginPage(options: { error?: string; status?: number } = {}): Re
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  form { width: min(20rem, calc(100vw - 3rem)); display: grid; gap: 0.9rem; }
-  h1 { font-size: 1.15rem; font-weight: 600; margin: 0 0 0.25rem; }
-  label { font-size: 0.85rem; color: #9aa0ad; }
+  form {
+    box-sizing: border-box; width: min(22rem, calc(100vw - 2.5rem)); padding: 1.5rem;
+    display: grid; gap: 0.95rem; background: #181c27; border: 1px solid #2e323d;
+    border-radius: 12px; box-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
+  }
+  h1 { font-size: 1.15rem; font-weight: 600; margin: 0 0 0.1rem; }
+  label { font-size: 0.84rem; color: #9aa0ad; }
   input {
-    width: 100%; box-sizing: border-box; padding: 0.7rem 0.8rem; margin-top: 0.3rem;
-    font-size: 16px; color: inherit; background: #1e222d; border: 1px solid #363a45; border-radius: 6px;
+    width: 100%; box-sizing: border-box; padding: 0.7rem 0.8rem; margin-top: 0.35rem;
+    font-size: 16px; color: inherit; background: #11141d; border: 1px solid #363a45; border-radius: 7px;
   }
   input:focus-visible, button:focus-visible { outline: 2px solid #2962ff; outline-offset: 1px; }
   button {
-    padding: 0.7rem; font-size: 1rem; font-weight: 600; color: #fff;
-    background: #2962ff; border: 0; border-radius: 6px; cursor: pointer;
+    padding: 0.72rem; font-size: 0.96rem; font-weight: 600; color: #fff;
+    background: #2962ff; border: 0; border-radius: 7px; cursor: pointer;
   }
+  button:hover { background: #1e53e5; }
   .error { margin: 0; color: #f77c80; font-size: 0.9rem; }
 </style>
 </head>

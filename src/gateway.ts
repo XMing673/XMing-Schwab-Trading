@@ -20,6 +20,7 @@ const THROTTLE_MAX_FAILURES = 5;
 const ALARM_ACTIVE_MS = 60_000;
 const ALARM_IDLE_MS = 5 * 60_000;
 const EXPIRY_WARNING_MS = 24 * 60 * 60 * 1000;
+const STREAMER_INFO_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_PUSH_SUBSCRIPTIONS = 10;
 
 interface Tokens {
@@ -74,6 +75,7 @@ export class Gateway extends DurableObject<Env> {
     this.streamer = new Streamer({
       getAccessToken: () => this.getAccessToken(),
       fetchStreamerInfo: () => this.fetchStreamerInfo(),
+      forgetStreamerInfo: () => this.kvDelete("streamer_info"),
       isAuthError: (error) => error instanceof SchwabAuthError,
       wantsBackground: () => this.wantsBackground(),
       onActivity: (message) => this.onActivity(message),
@@ -248,6 +250,7 @@ export class Gateway extends DurableObject<Env> {
     }
     this.accountHashes = null;
     this.kvDelete("expiry_warned");
+    this.kvDelete("streamer_info");
     this.streamer.reset();
     await this.superviseBackground();
     return { ok: true };
@@ -257,6 +260,7 @@ export class Gateway extends DurableObject<Env> {
   async disconnectSchwab(): Promise<void> {
     this.saveTokens(null);
     this.accountHashes = null;
+    this.kvDelete("streamer_info");
     this.streamer.shutdown();
   }
 
@@ -322,18 +326,24 @@ export class Gateway extends DurableObject<Env> {
   }
 
   private async fetchStreamerInfo(): Promise<StreamerInfo> {
+    const cached = this.kvGet<{ info: StreamerInfo; expiresAt: number }>("streamer_info");
+    if (cached && Date.now() < cached.expiresAt && cached.info?.streamerSocketUrl) {
+      return cached.info;
+    }
     const response = await this.callSchwab("GET", "/trader/v1/userPreference", null);
     if (!response.ok) throw new Error(`userPreference returned ${response.status}`);
     const data = (await response.json()) as { streamerInfo?: Array<Record<string, unknown>> };
     const info = data.streamerInfo?.[0];
     if (!info || typeof info.streamerSocketUrl !== "string") throw new Error("userPreference had no streamerInfo");
-    return {
+    const parsed: StreamerInfo = {
       streamerSocketUrl: info.streamerSocketUrl,
       schwabClientCustomerId: String(info.schwabClientCustomerId ?? ""),
       schwabClientCorrelId: String(info.schwabClientCorrelId ?? ""),
       schwabClientChannel: String(info.schwabClientChannel ?? info.schwabClientChannelId ?? "N9"),
       schwabClientFunctionId: String(info.schwabClientFunctionId ?? "APIAPP"),
     };
+    this.kvPut("streamer_info", { info: parsed, expiresAt: Date.now() + STREAMER_INFO_TTL_MS });
+    return parsed;
   }
 
   // ---- Push notifications ---------------------------------------------------------------

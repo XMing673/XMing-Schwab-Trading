@@ -14,6 +14,8 @@
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
     <link rel="icon" type="image/png" href="/icons/icon-192.png">
+    <link rel="modulepreload" href="/Adapter.js">
+    <link rel="modulepreload" href="/charting_library/charting_library.esm.js">
     <title>Schwab Terminal</title>
     <link rel="stylesheet" href="/app.css">
 </head>
@@ -28,7 +30,7 @@
     </footer>
 
     <!-- Shown over the chart area if the chart still has not loaded after a while. -->
-    <aside id="slow" class="card" hidden>
+    <aside id="slow" class="card surface" hidden>
         <h1 id="slow-title"></h1>
         <p id="slow-text"></p>
         <div class="actions">
@@ -40,7 +42,7 @@
 
     <!-- Shown instead of the chart when something has to happen first (connect Schwab, load error). -->
     <main id="gate" hidden>
-        <div class="card">
+        <div class="card surface">
             <h1 id="gate-title"></h1>
             <p id="gate-text"></p>
             <a id="gate-action" class="button primary" hidden></a>
@@ -54,6 +56,12 @@
         </header>
 
         <section>
+            <div class="row">
+                <div>
+                    <div class="label" id="stream-label"></div>
+                    <div class="value status-line"><span class="dot" id="menu-stream-dot" data-state="connecting"></span><span id="stream-value"></span></div>
+                </div>
+            </div>
             <div class="row">
                 <div>
                     <div class="label" id="auth-label"></div>
@@ -82,7 +90,10 @@
         </section>
 
         <section>
-            <button type="button" class="button wide" id="theme-toggle"></button>
+            <div class="button-grid">
+                <button type="button" class="button" id="theme-toggle"></button>
+                <button type="button" class="button" id="lang-toggle"></button>
+            </div>
             <form method="post" action="/auth/logout">
                 <button type="submit" class="button wide danger" id="logout"></button>
             </form>
