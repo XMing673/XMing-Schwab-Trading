@@ -572,6 +572,7 @@ async function startTerminal(libraryPromise) {
         container: 'tv_chart_container',
         locale: tradingViewLocale(),
         theme: currentTheme(),
+        custom_css_url: '/tv-chart.css',
         loading_screen: { backgroundColor: CHROME[currentTheme()] },
         symbol: 'SPY',
         // Default to 1-minute K-lines on a fresh deployment so real-time ticks visibly animate right away.

@@ -283,6 +283,9 @@ test('the chart frame is loaded from a same-origin page, not from a blob: URL, a
     assert.doesNotMatch(source, /hide_price_scale_global_last_bar_value/);
     assert.doesNotMatch(source, /show_average_close_price_line_and_label/);
     assert.doesNotMatch(source, /low_density_bars/);
+    assert.match(source, /custom_css_url:\s*'\/tv-chart\.css'/);
+    const tvCss = readFileSync(new URL('../public/tv-chart.css', import.meta.url), 'utf8');
+    assert.match(tvCss, /series-properties-dialog/);
 });
 
 test('adapter: New York session & Daily/Weekly/Monthly bar timestamps stay monotonic in any local timezone', () => {

@@ -1,0 +1,72 @@
+/* Loaded inside the TradingView chart iframe via `custom_css_url`.
+ *
+ * By default TradingView's tabbed properties dialogs (`AdaptivePopupDialog` / `wrapper-*`)
+ * have no fixed height (and `width: auto` on indicator dialogs), so clicking different tabs
+ * triggers `recalculateBounds()` and makes the modal window grow, shrink, and jump around.
+ * Using stable `data-outside-boundary-for` and `data-name` attributes keeps this independent
+ * of TradingView's hashed class names across library updates.
+ */
+
+@media (min-width: 769px) and (min-height: 361px) {
+    [data-outside-boundary-for="series-properties-dialog"] > div:not([class*="fullscreen-"]) {
+        width: min(720px, calc(100vw - 40px));
+        min-width: min(720px, calc(100vw - 40px));
+        max-width: min(720px, calc(100vw - 40px));
+        height: min(560px, calc(100vh - 40px));
+        min-height: min(560px, calc(100vh - 40px));
+        max-height: min(560px, calc(100vh - 40px));
+    }
+}
+
+@media (min-width: 441px) and (max-width: 768px) and (min-height: 361px) {
+    [data-outside-boundary-for="series-properties-dialog"] > div:not([class*="fullscreen-"]) {
+        width: min(600px, calc(100vw - 40px));
+        min-width: min(600px, calc(100vw - 40px));
+        max-width: min(600px, calc(100vw - 40px));
+        height: min(540px, calc(100vh - 40px));
+        min-height: min(540px, calc(100vh - 40px));
+        max-height: min(540px, calc(100vh - 40px));
+    }
+}
+
+@media (min-width: 441px) and (min-height: 361px) {
+    [data-outside-boundary-for="indicator-properties-dialog"] > div:not([class*="fullscreen-"]),
+    [data-outside-boundary-for="source-properties-editor"] > div:not([class*="fullscreen-"]),
+    [data-outside-boundary-for="sources-properties-editor"] > div:not([class*="fullscreen-"]) {
+        width: min(520px, calc(100vw - 40px));
+        min-width: min(520px, calc(100vw - 40px));
+        max-width: min(520px, calc(100vw - 40px));
+        height: min(520px, calc(100vh - 40px));
+        min-height: min(520px, calc(100vh - 40px));
+        max-height: min(520px, calc(100vh - 40px));
+    }
+}
+
+[data-name="series-properties-dialog"],
+[data-name="indicator-properties-dialog"],
+[data-name="source-properties-editor"],
+[data-name="sources-properties-editor"] {
+    height: 100%;
+    min-height: 0;
+}
+
+/* Keep the middle body pane filling the fixed dialog height so the footer stays pinned to the bottom. */
+[data-name="series-properties-dialog"] > :has(+ [class*="footer-"]),
+[data-name="indicator-properties-dialog"] > :has(+ [class*="footer-"]),
+[data-name="source-properties-editor"] > :has(+ [class*="footer-"]),
+[data-name="sources-properties-editor"] > :has(+ [class*="footer-"]) {
+    flex: 1 1 auto;
+    min-height: 0;
+    scrollbar-gutter: stable;
+}
+
+[data-name="series-properties-dialog"] [class*="tabContent-"] {
+    scrollbar-gutter: stable;
+}
+
+[data-name="series-properties-dialog"] > [class*="footer-"],
+[data-name="indicator-properties-dialog"] > [class*="footer-"],
+[data-name="source-properties-editor"] > [class*="footer-"],
+[data-name="sources-properties-editor"] > [class*="footer-"] {
+    flex: 0 0 auto;
+}
