@@ -3,12 +3,16 @@
  * By default TradingView's tabbed properties dialogs (`AdaptivePopupDialog` / `wrapper-*`)
  * have no fixed height (and `width: auto` on indicator dialogs), so clicking different tabs
  * triggers `recalculateBounds()` and makes the modal window grow, shrink, and jump around.
- * Using stable `data-outside-boundary-for` and `data-name` attributes keeps this independent
- * of TradingView's hashed class names across library updates.
+ *
+ * IMPORTANT: `PopupDialog` renders three direct <div> children inside
+ * `[data-outside-boundary-for=...]`: an optional backdrop, the dialog box itself
+ * (`dialog-*`), and an empty portal `Slot` <div> that sits above the dialog in DOM order.
+ * We MUST target ONLY the `dialog-*` child that directly contains `[data-name=...]`,
+ * never a bare `> div`, otherwise the overlay Slot expands and blocks clicks on the page.
  */
 
 @media (min-width: 769px) and (min-height: 361px) {
-    [data-outside-boundary-for="series-properties-dialog"] > div:not([class*="fullscreen-"]) {
+    [data-outside-boundary-for="series-properties-dialog"] > [class*="dialog-"]:not([class*="fullscreen-"]):has(> [data-name="series-properties-dialog"]) {
         width: min(720px, calc(100vw - 40px));
         min-width: min(720px, calc(100vw - 40px));
         max-width: min(720px, calc(100vw - 40px));
@@ -19,7 +23,7 @@
 }
 
 @media (min-width: 441px) and (max-width: 768px) and (min-height: 361px) {
-    [data-outside-boundary-for="series-properties-dialog"] > div:not([class*="fullscreen-"]) {
+    [data-outside-boundary-for="series-properties-dialog"] > [class*="dialog-"]:not([class*="fullscreen-"]):has(> [data-name="series-properties-dialog"]) {
         width: min(600px, calc(100vw - 40px));
         min-width: min(600px, calc(100vw - 40px));
         max-width: min(600px, calc(100vw - 40px));
@@ -30,9 +34,9 @@
 }
 
 @media (min-width: 441px) and (min-height: 361px) {
-    [data-outside-boundary-for="indicator-properties-dialog"] > div:not([class*="fullscreen-"]),
-    [data-outside-boundary-for="source-properties-editor"] > div:not([class*="fullscreen-"]),
-    [data-outside-boundary-for="sources-properties-editor"] > div:not([class*="fullscreen-"]) {
+    [data-outside-boundary-for="indicator-properties-dialog"] > [class*="dialog-"]:not([class*="fullscreen-"]):has(> [data-name="indicator-properties-dialog"]),
+    [data-outside-boundary-for="source-properties-editor"] > [class*="dialog-"]:not([class*="fullscreen-"]):has(> [data-name="source-properties-editor"]),
+    [data-outside-boundary-for="sources-properties-editor"] > [class*="dialog-"]:not([class*="fullscreen-"]):has(> [data-name="sources-properties-editor"]) {
         width: min(520px, calc(100vw - 40px));
         min-width: min(520px, calc(100vw - 40px));
         max-width: min(520px, calc(100vw - 40px));

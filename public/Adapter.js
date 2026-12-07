@@ -166,6 +166,8 @@ export class TradingAdapter {
     // Symbols currently active on the backend streamer: key -> service
     #SUB_network = new Map();
     #syncScheduled = false;
+    #syncRetryTimer = null;
+    #syncRetryDelay = 2_000;
     #syncInFlight = Promise.resolve();
 
     #CACHE_info = new Map();
@@ -213,6 +215,18 @@ export class TradingAdapter {
 
     get subscribedSymbolCount() {
         return this.#SUB_network.size;
+    }
+
+    get desiredSymbolCount() {
+        return this.#SUB_pool.size;
+    }
+
+    get hasPendingSubscriptions() {
+        if (this.#SUB_pool.size === 0) return false;
+        for (const key of this.#SUB_pool.keys()) {
+            if (!this.#SUB_network.has(key)) return true;
+        }
+        return false;
     }
 
     #handleLevelOne(item) {
@@ -372,7 +386,7 @@ export class TradingAdapter {
             const subs = this.#SUB_pool.get(key);
             if (!subs || subs.size === 0) continue;
 
-            const quotePayload = [quote];
+            const quotePayload = [{ s: quote.s, n: quote.n, v: { ...quote.v } }];
             for (const sub of subs) {
                 if (!sub.callback) continue;
                 if (sub.bar) {
@@ -1003,6 +1017,24 @@ export class TradingAdapter {
         });
     }
 
+    #scheduleSyncRetry() {
+        if (this.#syncRetryTimer) return;
+        const delay = this.#syncRetryDelay;
+        this.#syncRetryDelay = Math.min(this.#syncRetryDelay * 2, 15_000);
+        this.#syncRetryTimer = setTimeout(() => {
+            this.#syncRetryTimer = null;
+            this.#scheduleSync();
+        }, delay);
+    }
+
+    #clearSyncRetry() {
+        if (this.#syncRetryTimer) {
+            clearTimeout(this.#syncRetryTimer);
+            this.#syncRetryTimer = null;
+        }
+        this.#syncRetryDelay = 2_000;
+    }
+
     async #flushSubscriptions() {
         const toAddByService = new Map();
         const toUnsubsByService = new Map();
@@ -1038,7 +1070,10 @@ export class TradingAdapter {
             });
         }
 
-        if (requests.length === 0) return;
+        if (requests.length === 0) {
+            this.#clearSyncRetry();
+            return;
+        }
 
         try {
             const body = requests.length === 1 ? requests[0] : { requests };
@@ -1059,9 +1094,11 @@ export class TradingAdapter {
                     if (!this.#SUB_pool.has(key)) this.#SUB_network.delete(key);
                 }
             }
+            this.#clearSyncRetry();
             window.dispatchEvent(new CustomEvent('subscriptions-changed'));
         } catch (err) {
             console.error('subscription sync error:', err?.message || err);
+            this.#scheduleSyncRetry();
         }
     }
 
@@ -1091,38 +1128,15 @@ export class TradingAdapter {
     }
 
     /** Re-sends every active subscription in a single batched POST when the stream reconnects. */
-    async resubscribeAll() {
-        this.#SUB_network.clear();
-        const byService = new Map();
-        for (const key of this.#SUB_pool.keys()) {
-            const service = this.#classifySymbol(key);
-            if (!byService.has(service)) byService.set(service, []);
-            byService.get(service).push(key);
-        }
-        if (byService.size === 0) return;
-
-        const requests = [...byService].map(([service, keys]) => ({
-            service,
-            command: 'ADD',
-            parameters: { keys: keys.join(','), fields: this.#SERVICE_FIELDS[service] },
-        }));
-
-        try {
-            const body = requests.length === 1 ? requests[0] : { requests };
-            const res = await fetch(`${this.#SERVER}/command`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            if (res.ok) {
-                for (const [service, keys] of byService) {
-                    for (const key of keys) this.#SUB_network.set(key, service);
-                }
-                window.dispatchEvent(new CustomEvent('subscriptions-changed'));
-            }
-        } catch (err) {
-            console.error('resubscribe error:', err?.message || err);
-        }
+    resubscribeAll() {
+        this.#clearSyncRetry();
+        this.#syncInFlight = this.#syncInFlight
+            .then(async () => {
+                this.#SUB_network.clear();
+                await this.#flushSubscriptions();
+            })
+            .catch(() => {});
+        return this.#syncInFlight;
     }
 
     // Reloads orders and positions, e.g. after the app returns from the background.

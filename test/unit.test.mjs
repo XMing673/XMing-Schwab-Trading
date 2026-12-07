@@ -286,6 +286,10 @@ test('the chart frame is loaded from a same-origin page, not from a blob: URL, a
     assert.match(source, /custom_css_url:\s*'\/tv-chart\.css'/);
     const tvCss = readFileSync(new URL('../public/tv-chart.css', import.meta.url), 'utf8');
     assert.match(tvCss, /series-properties-dialog/);
+    // Must never target a bare `> div` under data-outside-boundary-for, which would also match
+    // TradingView's empty overlay Slot <div> and block all clicks on the page.
+    assert.doesNotMatch(tvCss, /data-outside-boundary-for="[^"]+"\]\s*>\s*div\b/);
+    assert.match(tvCss, /\[class\*="dialog-"\]:not\(\[class\*="fullscreen-"\]\):has\(>\s*\[data-name="series-properties-dialog"\]\)/);
 });
 
 test('adapter: New York session & Daily/Weekly/Monthly bar timestamps stay monotonic in any local timezone', () => {

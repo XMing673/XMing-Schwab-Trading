@@ -1,6 +1,6 @@
 // Page logic for the terminal. Derived from Frontend/index.html of
 // https://github.com/invmy/Schwab-trading-terminal (GPL-3.0); everything is same-origin here.
-import { TradingAdapter } from './Adapter.js';
+import { TradingAdapter, getNewYorkSession } from './Adapter.js';
 
 const zh = (localStorage.getItem('lang') || navigator.language || '').toLowerCase().startsWith('zh');
 const t = (cn, en) => (zh ? cn : en);
@@ -11,7 +11,8 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const phoneQuery = window.matchMedia('(max-width: 767px)');
 let isPhone = phoneQuery.matches;
 
-const STREAM_STALE_MS = 45_000;
+const STREAM_STALE_MS = 25_000;
+const QUOTE_STALL_MS = 35_000;
 const EXPIRY_WARNING_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_WATCHLIST = ['SPY', 'QQQ', 'NVDA', 'AAPL', 'MSFT', 'TSLA', 'AMZN', 'META'];
 
@@ -239,6 +240,11 @@ function renderBarStatus() {
 let source = null;
 let streamOpens = 0;
 let lastStreamEvent = 0;
+let lastQuoteEvent = 0;
+let lastResubscribeAt = 0;
+let streamOfflineSince = 0;
+let reconnectTimer = null;
+let reconnectDelayMs = 1_000;
 
 const CONNECTION_TEXT = {
     connecting: () => t('正在连接 Schwab…', 'Connecting to Schwab…'),
@@ -269,19 +275,48 @@ window.addEventListener('subscriptions-changed', () => {
 });
 
 function closeStream() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     source?.close();
     source = null;
 }
 
+function triggerResubscribe(force = false) {
+    if (!adapter || adapter.desiredSymbolCount === 0) return;
+    const now = Date.now();
+    if (!force && now - lastResubscribeAt < 8_000) return;
+    lastResubscribeAt = now;
+    adapter.resubscribeAll();
+}
+
+function scheduleStreamReopen() {
+    if (reconnectTimer) return;
+    const delay = reconnectDelayMs;
+    reconnectDelayMs = Math.min(reconnectDelayMs * 2, 10_000);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (terminalActive) openStream();
+    }, delay);
+}
+
 function openStream() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     source?.close();
-    lastStreamEvent = Date.now();
+    const now = Date.now();
+    lastStreamEvent = now;
+    lastQuoteEvent = now;
+    streamOfflineSince = 0;
     source = new EventSource('/stream');
     source.onopen = () => {
-        if (streamOpens++ > 0) adapter?.resubscribeAll();
+        reconnectDelayMs = 1_000;
+        streamOfflineSince = 0;
+        if (streamOpens++ > 0) triggerResubscribe(true);
     };
     source.onmessage = (e) => {
-        lastStreamEvent = Date.now();
+        const nowTs = Date.now();
+        lastStreamEvent = nowTs;
+        streamOfflineSince = 0;
         let data;
         try {
             data = JSON.parse(e.data);
@@ -297,19 +332,58 @@ function openStream() {
             );
             return;
         }
-        if (data.status === 'schwab_ws_connected_and_logged_in') setConnection('live');
-        else if (data.status === 'schwab_ws_disconnected') setConnection('offline');
+        if (data.status === 'schwab_ws_connected_and_logged_in') {
+            setConnection('live');
+            if (streamOpens > 1 || adapter?.hasPendingSubscriptions) triggerResubscribe(true);
+        } else if (data.status === 'schwab_ws_disconnected') {
+            setConnection('offline');
+        } else if (data.status === 'ping') {
+            if (typeof data.connected === 'boolean') {
+                setConnection(data.connected ? 'live' : 'connecting');
+                // Self-heal if the Durable Object restarted or dropped subscriptions while this tab stayed open.
+                if (data.connected && adapter && typeof data.subscribedKeys === 'number' && data.subscribedKeys < adapter.desiredSymbolCount) {
+                    triggerResubscribe(false);
+                }
+            }
+            return;
+        }
+        if (Array.isArray(data.data) && data.data.some((entry) => entry?.service?.includes('LEVELONE'))) {
+            lastQuoteEvent = nowTs;
+        }
         window.dispatchEvent(new CustomEvent('sse-message', { detail: data }));
     };
     source.onerror = () => {
         setConnection('offline');
-        if (source?.readyState === EventSource.CLOSED) loadStatus().catch(() => {});
+        if (!streamOfflineSince) streamOfflineSince = Date.now();
+        if (source?.readyState === EventSource.CLOSED) {
+            loadStatus().catch(() => {});
+            scheduleStreamReopen();
+        }
     };
 }
 
 function reviveStream() {
-    const stale = Date.now() - lastStreamEvent > STREAM_STALE_MS;
-    if (!source || source.readyState === EventSource.CLOSED || stale) openStream();
+    const now = Date.now();
+    const stale = now - lastStreamEvent > STREAM_STALE_MS;
+    const stuckConnecting = source?.readyState === EventSource.CONNECTING && streamOfflineSince > 0 && now - streamOfflineSince > 10_000;
+    if (!source || source.readyState === EventSource.CLOSED || stale || stuckConnecting) {
+        openStream();
+        return;
+    }
+
+    // If the SSE connection is receiving pings but market quotes stopped flowing during active
+    // market hours (or mock dev mode), re-send subscriptions to wake up the upstream stream.
+    if (adapter && adapter.desiredSymbolCount > 0 && $('conn').dataset.state === 'live') {
+        const marketActive = Boolean(status?.dev) || getNewYorkSession(now).isExtended;
+        if (marketActive && now - lastQuoteEvent > QUOTE_STALL_MS) {
+            lastQuoteEvent = now;
+            if (now - lastResubscribeAt < QUOTE_STALL_MS * 1.5) {
+                openStream();
+            } else {
+                triggerResubscribe(true);
+            }
+        }
+    }
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -321,12 +395,15 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', (e) => {
     if (e.persisted && adapter) reviveStream();
 });
+window.addEventListener('online', () => {
+    if (adapter) openStream();
+});
 setInterval(() => {
     if (adapter && document.visibilityState === 'visible') {
         reviveStream();
         renderBarStatus();
     }
-}, 15_000);
+}, 5_000);
 
 // ---- Push notifications -------------------------------------------------------------------
 

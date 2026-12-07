@@ -42,11 +42,11 @@ const ACCOUNT_SERVICE = "ACCT_ACTIVITY";
 const RECONNECT_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000];
 const AUTH_RETRY_MS = 60_000;
 const LOGIN_TIMEOUT_MS = 15_000;
-const IDLE_GRACE_MS = 30_000;
-/** Also bounds how long a closed tab can go unnoticed: a disconnect only surfaces on the next write. */
-const TICK_MS = 15_000;
-/** Schwab sends a heartbeat every few seconds; this long without anything means the socket is dead. */
-const UPSTREAM_SILENCE_MS = 120_000;
+const IDLE_GRACE_MS = 45_000;
+/** Keeps SSE streams warm through edge proxies and lets the browser self-heal dropped subscriptions quickly. */
+const TICK_MS = 10_000;
+/** Schwab sends a heartbeat roughly every 10 seconds; this long without anything means the socket is dead. */
+const UPSTREAM_SILENCE_MS = 35_000;
 const CLIENT_HIGH_WATER_BYTES = 64 * 1024;
 const CLIENT_MAX_BACKLOG_BYTES = 1024 * 1024;
 
@@ -60,9 +60,6 @@ function sseEvent(text: string): Uint8Array {
   const lines = text.split(/\r?\n/).map((line) => `data: ${line}`);
   return encoder.encode(`${lines.join("\n")}\n\n`);
 }
-
-/** Sent as a real event (not an SSE comment) so the page can tell a live stream from a stalled one. */
-const PING = sseEvent(JSON.stringify({ status: "ping" }));
 
 /**
  * Owns the single WebSocket to Schwab's streamer and fans its messages out to every
@@ -274,7 +271,23 @@ export class Streamer {
         this.handleLoginReply(ws, text);
         return;
       }
-      if (text.startsWith('{"notify"')) return; // heartbeat
+      if (text.startsWith('{"notify"')) {
+        // Pure heartbeat frames carry only {"notify":[{"heartbeat":"..."}]}.
+        // ADMIN notifications (e.g. code 30 stop-streaming or session close) must trigger a reconnect.
+        if (text.includes('"service"') || text.includes('"code"')) {
+          try {
+            const parsed = JSON.parse(text) as { notify?: Array<{ service?: string; content?: { code?: unknown; msg?: unknown } }> };
+            const adminNotice = parsed.notify?.find((n) => n.service === "ADMIN" || (n.content && n.content.code !== undefined && n.content.code !== 0));
+            if (adminNotice) {
+              this.fail(ws, `upstream notify (${String(adminNotice.content?.code ?? "admin")})`, false);
+              return;
+            }
+          } catch {
+            // ignore malformed notify
+          }
+        }
+        return;
+      }
       const hasActivity = text.includes(ACCOUNT_SERVICE);
       const hasLevelOne = text.includes('"LEVELONE_');
       if (hasActivity || hasLevelOne) {
@@ -380,8 +393,27 @@ export class Streamer {
     this.tickTimer = setInterval(() => this.tick(), TICK_MS);
   }
 
+  private marketKeyCount(): number {
+    let total = 0;
+    for (const cmd of this.registry.snapshot()) {
+      if (cmd.service === ACCOUNT_SERVICE) continue;
+      total += splitList(cmd.parameters.keys).length;
+    }
+    return total;
+  }
+
   private tick(): void {
-    if (this.clients.size > 0) this.broadcast(PING);
+    if (this.clients.size > 0) {
+      this.broadcast(
+        sseEvent(
+          JSON.stringify({
+            status: "ping",
+            connected: this.phase === "ready",
+            subscribedKeys: this.marketKeyCount(),
+          }),
+        ),
+      );
+    }
     if (this.phase === "ready" && this.ws && Date.now() - this.lastUpstreamAt > UPSTREAM_SILENCE_MS) {
       this.fail(this.ws, "went silent", false);
     }
